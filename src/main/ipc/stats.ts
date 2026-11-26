@@ -1,6 +1,7 @@
 import { ipcMain, dialog, BrowserWindow, shell } from 'electron'
 import { statsDao } from '../db/dao/statsDao'
 import { exportMovies, exportBooks, exportGames } from '../services/excelExport'
+import type { HomeTimelineKind } from '../../shared/types'
 
 type ExportKind = 'movie' | 'book' | 'game'
 
@@ -20,6 +21,12 @@ export function registerStatsIpc(): void {
   ipcMain.handle('stats:calendar', (_e, mode: 0 | 1) => statsDao.calendar(mode ?? 0))
   ipcMain.handle('stats:gallery', () => statsDao.gallery())
   ipcMain.handle('stats:home', () => statsDao.home())
+  ipcMain.handle('stats:random-media', () => statsDao.randomMedia())
+  ipcMain.handle(
+    'stats:timeline',
+    (_e, offset?: number, limit?: number, kinds?: HomeTimelineKind[]) =>
+      statsDao.timeline(offset, limit, kinds)
+  )
   ipcMain.handle('stats:day-items', (_e, day: string) => statsDao.dayItems(day))
 
   // 弹保存框 -> 导出 xlsx -> 返回文件路径（取消返回 null）

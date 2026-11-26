@@ -7,6 +7,9 @@ import type {
   GalleryImage,
   HeatDay,
   HomeStats,
+  HomeTimelineItem,
+  HomeTimelineKind,
+  HomeTimelinePage,
   KindOverview,
   StatsOverview
 } from '../../../shared/types'
@@ -251,6 +254,80 @@ class StatsDao {
       activeDays: [...countByDay.values()].filter((c) => c > 0).length,
       totalCount
     }
+  }
+
+  // 首页全部记录时间线：与 home() 的五类实体保持一致，按创建时间倒序分页。
+  timeline(offset = 0, limit = 50, kinds?: HomeTimelineKind[]): HomeTimelinePage {
+    const safeOffset = Number.isFinite(offset) ? Math.max(0, Math.trunc(offset)) : 0
+    const safeLimit = Number.isFinite(limit) ? Math.min(100, Math.max(1, Math.trunc(limit))) : 50
+    const supportedKinds: HomeTimelineKind[] = ['movie', 'book', 'game', 'note', 'person']
+    const requestedKinds = Array.isArray(kinds) ? kinds : supportedKinds
+    const safeKinds = [...new Set(requestedKinds.filter((kind) => supportedKinds.includes(kind)))]
+    if (!safeKinds.length) return { items: [], hasMore: false }
+
+    const placeholders = safeKinds.map(() => '?').join(',')
+    const rows = this.db()
+      .prepare(
+        `SELECT * FROM (
+           SELECT 'movie' AS kind,id,title,poster_path AS cover,status,rating,
+                  substr(summary,1,100) AS description,created_at AS createdAt
+             FROM movies WHERE is_deleted=0
+           UNION ALL
+           SELECT 'book' AS kind,id,title,cover_path AS cover,status,rating,
+                  substr(summary,1,100) AS description,created_at AS createdAt
+             FROM books WHERE is_deleted=0
+           UNION ALL
+           SELECT 'game' AS kind,id,title,cover_path AS cover,status,rating,
+                  substr(summary,1,100) AS description,created_at AS createdAt
+             FROM games WHERE is_deleted=0
+           UNION ALL
+           SELECT 'note' AS kind,id,
+                  COALESCE(
+                    NULLIF(trim(title),''),
+                    NULLIF(trim(substr(replace(content,char(10),' '),1,30)),''),
+                    '无标题笔记'
+                  ) AS title,
+                  NULL AS cover,NULL AS status,NULL AS rating,
+                  substr(replace(content,char(10),' '),1,100) AS description,
+                  created_at AS createdAt
+             FROM notes WHERE is_deleted=0
+           UNION ALL
+           SELECT 'person' AS kind,id,name AS title,photo_path AS cover,
+                  NULL AS status,NULL AS rating,substr(summary,1,100) AS description,
+                  created_at AS createdAt
+             FROM people WHERE is_deleted=0
+         )
+         WHERE kind IN (${placeholders})
+         ORDER BY createdAt DESC,kind ASC,id ASC
+         LIMIT ? OFFSET ?`
+      )
+      .all(...safeKinds, safeLimit + 1, safeOffset) as HomeTimelinePage['items']
+
+    return { items: rows.slice(0, safeLimit), hasMore: rows.length > safeLimit }
+  }
+
+  // 窄窗口首页日历左侧随机展示一条影视 / 书籍 / 游戏记录。
+  randomMedia(): HomeTimelineItem | null {
+    const row = this.db()
+      .prepare(
+        `SELECT * FROM (
+           SELECT 'movie' AS kind,id,title,poster_path AS cover,status,rating,
+                  substr(summary,1,100) AS description,created_at AS createdAt
+             FROM movies WHERE is_deleted=0
+           UNION ALL
+           SELECT 'book' AS kind,id,title,cover_path AS cover,status,rating,
+                  substr(summary,1,100) AS description,created_at AS createdAt
+             FROM books WHERE is_deleted=0
+           UNION ALL
+           SELECT 'game' AS kind,id,title,cover_path AS cover,status,rating,
+                  substr(summary,1,100) AS description,created_at AS createdAt
+             FROM games WHERE is_deleted=0
+         )
+         ORDER BY random()
+         LIMIT 1`
+      )
+      .get() as HomeTimelineItem | undefined
+    return row ?? null
   }
 
   // 某一天（本地日期 YYYY-MM-DD）新创建的条目，供首页热力图悬停查看

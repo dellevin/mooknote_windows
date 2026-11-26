@@ -3,6 +3,7 @@ import path from 'node:path'
 import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { app } from 'electron'
+import { resolveReaderFontFile } from './fonts'
 
 // foliate-js 运行时需要以同源 HTTP 方式加载 ES 模块和电子书文件
 // （直接 file:// 加载会被模块 CORS 与 zip worker 限制卡住），
@@ -105,6 +106,20 @@ export function startReaderServer(): Promise<number> {
           res.setHeader('Content-Type', 'application/epub+zip')
           res.setHeader('Access-Control-Allow-Origin', '*')
           fs.createReadStream(filePath).pipe(res)
+          return
+        }
+
+        const fontMatch = urlPath.match(/^\/font\/([^/?#]+)(?:[?#]|$)/)
+        if (fontMatch) {
+          const fontId = decodeURIComponent(fontMatch[1] ?? '')
+          const fontFile = resolveReaderFontFile(fontId)
+          if (!fontFile) {
+            res.statusCode = 404
+            res.end('Font Not Found')
+            return
+          }
+          res.setHeader('Access-Control-Allow-Origin', '*')
+          sendFile(res, fontFile)
           return
         }
 

@@ -40,6 +40,9 @@ import type {
   CalendarEntry,
   GalleryImage,
   HomeStats,
+  HomeTimelineItem,
+  HomeTimelineKind,
+  HomeTimelinePage,
   TmdbSearchItem,
   TmdbDetail,
   TmdbCastEntry,
@@ -47,6 +50,9 @@ import type {
   TmdbPersonInfo,
   BgmSearchItem,
   BgmDetail,
+  DoubanSearchItem,
+  DoubanDetail,
+  DoubanMediaType,
   WebDavConfig,
   RestoreOutcome,
   SyncOutcome,
@@ -59,6 +65,7 @@ import type {
   EngineScanResult,
   PickedColor,
   ReaderBook,
+  ReaderFont,
   ReaderAnnotation,
   ReaderCategory
 } from '../shared/types'
@@ -396,6 +403,13 @@ const api = {
       ipcRenderer.invoke('stats:calendar', mode),
     gallery: (): Promise<GalleryImage[]> => ipcRenderer.invoke('stats:gallery'),
     home: (): Promise<HomeStats> => ipcRenderer.invoke('stats:home'),
+    randomMedia: (): Promise<HomeTimelineItem | null> =>
+      ipcRenderer.invoke('stats:random-media'),
+    timeline: (
+      offset = 0,
+      limit = 50,
+      kinds?: HomeTimelineKind[]
+    ): Promise<HomeTimelinePage> => ipcRenderer.invoke('stats:timeline', offset, limit, kinds),
     dayItems: (
       day: string
     ): Promise<{ kind: string; id: string; title: string; cover: string | null }[]> =>
@@ -421,6 +435,20 @@ const api = {
       ipcRenderer.invoke('search:tmdb-test', token, authType, proxy),
     bgmTest: (token: string, proxy: string): Promise<boolean> =>
       ipcRenderer.invoke('search:bgm-test', token, proxy),
+    doubanLogin: (): Promise<string | null> =>
+      ipcRenderer.invoke('search:douban-login'),
+    doubanTest: (cookies: string, proxy: string): Promise<boolean> =>
+      ipcRenderer.invoke('search:douban-test', cookies, proxy),
+    doubanSearch: (
+      segment: 'mix' | 'book' | 'movie',
+      query: string,
+      start: number
+    ): Promise<{ results: DoubanSearchItem[]; total: number; start: number }> =>
+      ipcRenderer.invoke('search:douban-search', segment, query, start),
+    doubanDetail: (type: DoubanMediaType, id: string): Promise<DoubanDetail> =>
+      ipcRenderer.invoke('search:douban-detail', type, id),
+    doubanImage: (url: string): Promise<string | null> =>
+      ipcRenderer.invoke('search:douban-image', url),
     tmdbSearch: (
       query: string,
       page: number
@@ -437,7 +465,7 @@ const api = {
       ipcRenderer.invoke('search:bgm-detail', id),
     downloadImage: (
       url: string,
-      source: 'tmdb' | 'bgm',
+      source: 'tmdb' | 'bgm' | 'vip' | 'douban',
       category: 'movies' | 'books' | 'games',
       entityId: string
     ): Promise<string | null> =>
@@ -664,6 +692,11 @@ const api = {
     backShelf: (): Promise<boolean> => ipcRenderer.invoke('reader:back-shelf'),
     pickCover: (id: string): Promise<ReaderBook | null> =>
       ipcRenderer.invoke('reader:pick-cover', id),
+    fonts: (): Promise<ReaderFont[]> => ipcRenderer.invoke('reader:font-list'),
+    importFont: (): Promise<{ ok: boolean; font?: ReaderFont; error?: string }> =>
+      ipcRenderer.invoke('reader:font-import'),
+    deleteFont: (id: string): Promise<{ ok: boolean; error?: string }> =>
+      ipcRenderer.invoke('reader:font-delete', id),
     // 阅读过程
     saveProgress: (payload: {
       bookId: string
@@ -765,6 +798,7 @@ function exposeReaderFrame(): void {
     annotations: api.reader.annotations,
     toggleBookmark: api.reader.toggleBookmark,
     removeBookmark: api.reader.removeBookmark,
+    fonts: api.reader.fonts,
     onHostEvent: api.reader.onHostEvent
   }
   contextBridge.exposeInMainWorld('mook', {

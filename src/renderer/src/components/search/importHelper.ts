@@ -3,13 +3,22 @@ import type {
   BookInput,
   GameInput,
   TmdbDetail,
-  BgmDetail
+  BgmDetail,
+  DoubanDetail
 } from '@shared/types'
 
 function iso(date: string | null): string | null {
   if (!date) return null
   const d = new Date(date)
   return Number.isNaN(d.getTime()) ? null : d.toISOString()
+}
+function partialDateIso(date: string): string | null {
+  const match = /(\d{4})(?:-(\d{1,2}))?(?:-(\d{1,2}))?/.exec(date)
+  if (!match) return null
+  const year = match[1]
+  const month = String(Number(match[2] ?? 1)).padStart(2, '0')
+  const day = String(Number(match[3] ?? 1)).padStart(2, '0')
+  return iso(`${year}-${month}-${day}`)
 }
 function splitList(s: string): string[] {
   return s
@@ -69,13 +78,68 @@ export function vipToBook(o: Record<string, unknown>, id: string, status: BookIn
     translators: [],
     alternateTitles: [],
     publisher: vipStr(o, 'press') || null,
-    genres: [],
-    summary: null,
+    genres: splitList(vipStr(o, 'sortname')),
+    summary: vipStr(o, 'intro') || vipStr(o, 'summary') || null,
     rating: null,
     status,
-    category: 'book',
+    category: 'novel',
     isbn: vipStr(o, 'isbn') || null,
     publishDate: iso(vipStr(o, 'publishedDate')),
+    startDate: null,
+    finishDate: null,
+    readCount: 0,
+    readDuration: 0,
+    coverOffset: 0
+  }
+}
+
+// ── 豆瓣 -> Movie / Book ──
+export function doubanToMovie(
+  d: DoubanDetail,
+  id: string,
+  status: MovieInput['status']
+): MovieInput {
+  return {
+    id,
+    title: d.title,
+    posterPath: null,
+    releaseDate: partialDateIso(d.year),
+    directors: d.directors,
+    writers: [],
+    actors: d.actors,
+    genres: d.genres,
+    alternateTitles: d.alternateTitles,
+    summary: d.intro || null,
+    rating: d.rating,
+    status,
+    category: d.type === 'tv' ? 'tv' : 'movie',
+    watchDate: null,
+    watchCount: 0,
+    duration: 0,
+    coverOffset: 0
+  }
+}
+
+export function doubanToBook(
+  d: DoubanDetail,
+  id: string,
+  status: BookInput['status']
+): BookInput {
+  return {
+    id,
+    title: d.title,
+    coverPath: null,
+    authors: d.authors,
+    translators: d.translators,
+    alternateTitles: d.originalTitle && d.originalTitle !== d.title ? [d.originalTitle] : [],
+    publisher: d.publisher || null,
+    genres: d.genres,
+    summary: d.intro || null,
+    rating: d.rating,
+    status,
+    category: 'book',
+    isbn: d.isbn || null,
+    publishDate: partialDateIso(d.publishDate),
     startDate: null,
     finishDate: null,
     readCount: 0,

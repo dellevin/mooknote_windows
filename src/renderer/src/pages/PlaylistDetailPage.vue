@@ -10,7 +10,14 @@ import {
   NPopconfirm,
   useDialog
 } from 'naive-ui'
-import type { Playlist, PlaylistItemView, Movie, Book, Game } from '@shared/types'
+import type {
+  Playlist,
+  PlaylistItemView,
+  PlaylistType,
+  Movie,
+  Book,
+  Game
+} from '@shared/types'
 import {
   PLAYLIST_TYPE_LABELS,
   MOVIE_STATUS_LABELS,
@@ -32,9 +39,17 @@ const loading = ref(false)
 const editShow = ref(false)
 
 // 添加条目弹层
+type MediaPlaylistType = Exclude<PlaylistType, 'all'>
+interface PlaylistCandidate {
+  id: string
+  title: string
+  coverPath: string | null
+  type: MediaPlaylistType
+}
+
 const pickerShow = ref(false)
 const pickKeyword = ref('')
-const candidates = ref<(Movie | Book | Game)[]>([])
+const candidates = ref<PlaylistCandidate[]>([])
 
 async function load(): Promise<void> {
   loading.value = true
@@ -58,20 +73,23 @@ const wallCells = computed(() => {
   return Array.from({ length: 48 }, (_, i) => imgs[i % imgs.length])
 })
 
-function statusLabel(status: string): string {
-  if (!playlist.value) return status
-  const maps: Record<string, Record<string, string>> = {
+function statusLabel(status: string, type: MediaPlaylistType): string {
+  const maps: Record<MediaPlaylistType, Record<string, string>> = {
     movie: MOVIE_STATUS_LABELS,
     book: BOOK_STATUS_LABELS,
     game: GAME_STATUS_LABELS
   }
-  return maps[playlist.value.type]?.[status] ?? status
+  return maps[type][status] ?? status
 }
 
-function coverOf(m: Movie | Book | Game): string | null {
-  return playlist.value?.type === 'movie'
-    ? (m as Movie).posterPath
-    : (m as Book | Game).coverPath
+function movieCandidate(m: Movie): PlaylistCandidate {
+  return { id: m.id, title: m.title, coverPath: m.posterPath, type: 'movie' }
+}
+function bookCandidate(b: Book): PlaylistCandidate {
+  return { id: b.id, title: b.title, coverPath: b.coverPath, type: 'book' }
+}
+function gameCandidate(g: Game): PlaylistCandidate {
+  return { id: g.id, title: g.title, coverPath: g.coverPath, type: 'game' }
 }
 
 async function openPicker(): Promise<void> {
@@ -83,9 +101,24 @@ async function openPicker(): Promise<void> {
 async function refreshCandidates(): Promise<void> {
   if (!playlist.value) return
   const q = { keyword: pickKeyword.value || undefined }
-  if (playlist.value.type === 'movie') candidates.value = await window.mook.movie.list(q)
-  else if (playlist.value.type === 'book') candidates.value = await window.mook.book.list(q)
-  else candidates.value = await window.mook.game.list(q)
+  if (playlist.value.type === 'movie') {
+    candidates.value = (await window.mook.movie.list(q)).map(movieCandidate)
+  } else if (playlist.value.type === 'book') {
+    candidates.value = (await window.mook.book.list(q)).map(bookCandidate)
+  } else if (playlist.value.type === 'game') {
+    candidates.value = (await window.mook.game.list(q)).map(gameCandidate)
+  } else {
+    const [movies, books, games] = await Promise.all([
+      window.mook.movie.list(q),
+      window.mook.book.list(q),
+      window.mook.game.list(q)
+    ])
+    candidates.value = [
+      ...movies.map(movieCandidate),
+      ...books.map(bookCandidate),
+      ...games.map(gameCandidate)
+    ]
+  }
 }
 const existingIds = computed(() => new Set(items.value.map((i) => i.itemId)))
 
@@ -209,7 +242,9 @@ const updatedText = computed(() => {
                   </template>
                   从片单移除？
                 </NPopconfirm>
-                <span class="status-chip">{{ statusLabel(it.status) }}</span>
+                <span class="status-chip">
+                  <template v-if="playlist.type === 'all'">{{ PLAYLIST_TYPE_LABELS[it.type] }} · </template>{{ statusLabel(it.status, it.type) }}
+                </span>
               </div>
               <div class="card-info">
                 <div class="name" :title="it.title">{{ it.title }}</div>
@@ -258,9 +293,12 @@ const updatedText = computed(() => {
             @click="!existingIds.has(m.id) && addItem(m.id)"
           >
             <div class="pick-cover">
-              <img v-if="coverOf(m)" :src="toImgUrl(coverOf(m) ?? '')" />
+              <img v-if="m.coverPath" :src="toImgUrl(m.coverPath)" />
               <div v-else class="pick-none">无</div>
             </div>
+            <span v-if="playlist?.type === 'all'" class="pick-type">
+              {{ PLAYLIST_TYPE_LABELS[m.type] }}
+            </span>
             <span class="pick-title">{{ m.title }}</span>
             <span v-if="existingIds.has(m.id)" class="pick-added">已在片单</span>
           </div>
@@ -650,6 +688,14 @@ const updatedText = computed(() => {
   justify-content: center;
   color: #9aa0ac;
   font-size: 11px;
+}
+.pick-type {
+  flex: 0 0 auto;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--bg, #f3f5fb);
+  color: #8a909c;
+  font-size: 10px;
 }
 .pick-title {
   flex: 1;

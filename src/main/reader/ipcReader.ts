@@ -7,7 +7,8 @@ import {
   buildBookUrl,
   backToShelf,
   isReaderOpen,
-  closeReaderWindow
+  closeReaderWindow,
+  type ReaderStyle
 } from './readerWindow'
 import {
   listReaderBooks,
@@ -33,7 +34,10 @@ import {
   setBookCategories
 } from './categories'
 import { exportReaderBackup, importReaderBackup, BACKUP_EXT } from './backup'
-import type { ReaderBook, ReaderCategory } from '../../shared/types'
+import { deleteReaderFont, importReaderFont, listReaderFonts } from './fonts'
+import { startReaderServer } from './server'
+import { prefs } from '../prefs'
+import type { ReaderBook, ReaderCategory, ReaderFont } from '../../shared/types'
 
 export function registerReaderIpc(): void {
   // 打开书架窗口（工具栏入口）
@@ -133,6 +137,45 @@ export function registerReaderIpc(): void {
     if (result.canceled || !result.filePaths[0]) return null
     return setBookCover(id, result.filePaths[0])
   })
+
+  // ---- 阅读字体 ----
+  ipcMain.handle('reader:font-list', async (): Promise<ReaderFont[]> => {
+    const port = await startReaderServer()
+    return listReaderFonts(port)
+  })
+
+  ipcMain.handle(
+    'reader:font-import',
+    async (e): Promise<{ ok: boolean; font?: ReaderFont; error?: string }> => {
+      try {
+        const parent = BrowserWindow.fromWebContents(e.sender) ?? undefined
+        const result = await dialog.showOpenDialog(parent!, {
+          title: '导入阅读字体',
+          properties: ['openFile'],
+          filters: [
+            { name: '字体文件', extensions: ['ttf', 'otf', 'woff', 'woff2'] },
+            { name: '所有文件', extensions: ['*'] }
+          ]
+        })
+        if (result.canceled || !result.filePaths[0]) return { ok: false, error: 'canceled' }
+        const port = await startReaderServer()
+        return { ok: true, font: importReaderFont(result.filePaths[0], port) }
+      } catch (err) {
+        return { ok: false, error: String(err) }
+      }
+    }
+  )
+
+  ipcMain.handle(
+    'reader:font-delete',
+    (_e, id: string): { ok: boolean; error?: string } => {
+      const style = prefs.get<Partial<ReaderStyle>>('readerStyle', {})
+      if (style.fontId === id) return { ok: false, error: 'in-use' }
+      return deleteReaderFont(id)
+        ? { ok: true }
+        : { ok: false, error: 'not-found' }
+    }
+  )
 
   // ---- 阅读过程：进度、书签 ----
   ipcMain.handle(

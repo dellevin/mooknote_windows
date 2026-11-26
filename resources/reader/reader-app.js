@@ -209,6 +209,17 @@
     box-shadow: inset 0 1px 0 color-mix(in srgb, var(--mn-ink) 7%, transparent);
   }
   .mn-set-label { flex: 1; color: var(--mn-ink); font-size: 14.5px; }
+  .mn-set-row.stacked { flex-direction: column; align-items: stretch; gap: 8px; }
+  .mn-set-row.stacked .mn-set-label { flex: none; }
+  .mn-set-row.stacked .mn-seg { width: 100%; }
+  .mn-set-row.stacked .mn-seg button { flex: 1; }
+  #mn-font-select {
+    width: 180px; height: 32px; padding: 0 9px;
+    border: 1px solid color-mix(in srgb, var(--mn-ink) 14%, transparent);
+    border-radius: 8px; outline: none;
+    background: color-mix(in srgb, var(--mn-page) 88%, transparent);
+    color: var(--mn-ink); font: inherit; font-size: 13px;
+  }
   .mn-stepper { display: flex; align-items: center; gap: 14px; }
   .mn-stepper button {
     width: 30px; height: 30px; border-radius: 50%; border: none;
@@ -337,6 +348,10 @@
       <div class="mn-group-title">文字排版</div>
       <div class="mn-group">
         <div class="mn-set-row">
+          <span class="mn-set-label">阅读字体</span>
+          <select id="mn-font-select" aria-label="阅读字体"></select>
+        </div>
+        <div class="mn-set-row">
           <span class="mn-set-label">字号</span>
           <div class="mn-stepper">
             <button data-step="fontSize" data-d="-0.1">${ICON.minus}</button>
@@ -363,15 +378,16 @@
       </div>
 
       <div class="mn-group">
-        <div class="mn-set-row">
+        <div class="mn-set-row stacked">
           <span class="mn-set-label">翻页方式</span>
           <div class="mn-seg" id="mn-turn">
+            <button data-turn="simulation">仿真</button>
             <button data-turn="slide">滑动</button>
             <button data-turn="noAnimation">无动画</button>
             <button data-turn="scroll">滚动</button>
           </div>
         </div>
-        <div class="mn-set-row">
+        <div class="mn-set-row stacked">
           <span class="mn-set-label">分栏</span>
           <div class="mn-seg" id="mn-cols">
             <button data-cols="1">单栏</button>
@@ -401,11 +417,15 @@
     fontSize: readParam('style', {}).fontSize ?? 1.15,
     spacing: readParam('style', {}).spacing ?? 1.8,
     sideMargin: readParam('style', {}).sideMargin ?? 7,
-    pageTurnStyle: readParam('style', {}).pageTurnStyle ?? 'slide',
+    fontId: readParam('style', {}).fontId ?? '',
+    fontName: readParam('style', {}).fontName ?? 'system',
+    fontPath: readParam('style', {}).fontPath ?? '',
+    pageTurnStyle: readParam('style', {}).pageTurnStyle ?? 'simulation',
     fontColor: readParam('style', {}).fontColor ?? '#26231d',
     backgroundColor: readParam('style', {}).backgroundColor ?? '#f5f1e8',
     maxColumnCount: readParam('style', {}).maxColumnCount ?? 1
   }
+  let readerFonts = []
 
   function applyStyle(patch) {
     Object.assign(local, patch)
@@ -420,6 +440,8 @@
     if (typeof window.changeStyle === 'function') {
       window.changeStyle({
         fontSize: round(local.fontSize),
+        fontName: local.fontName,
+        fontPath: local.fontPath,
         spacing: round(local.spacing),
         sideMargin: local.sideMargin,
         pageTurnStyle: local.pageTurnStyle,
@@ -431,7 +453,8 @@
       else if (local.pageTurnStyle === 'noAnimation') window.setNoAnimation?.()
       else window.setPaginated?.()
     }
-    void window.mook.prefs.set('readerStyle', local)
+    const persisted = { ...local, fontPath: '' }
+    void window.mook.prefs.set('readerStyle', persisted)
   }
   const round = (n) => Math.round(n * 100) / 100
 
@@ -444,7 +467,34 @@
     return lum < 0.5
   }
 
+  function refreshFontUI() {
+    const select = $('mn-font-select')
+    if (!select) return
+    select.replaceChildren()
+    const systemOption = document.createElement('option')
+    systemOption.value = ''
+    systemOption.textContent = '系统默认'
+    select.appendChild(systemOption)
+    for (const font of readerFonts) {
+      const option = document.createElement('option')
+      option.value = font.id
+      option.textContent = font.name
+      select.appendChild(option)
+    }
+    select.value = readerFonts.some((font) => font.id === local.fontId) ? local.fontId : ''
+  }
+
+  async function loadReaderFonts(fallbackMissing = true) {
+    readerFonts = await window.mook.reader.fonts()
+    if (fallbackMissing && local.fontId && !readerFonts.some((font) => font.id === local.fontId)) {
+      applyStyle({ fontId: '', fontName: 'system', fontPath: '' })
+      return
+    }
+    refreshFontUI()
+  }
+
   function refreshSettingsUI() {
+    refreshFontUI()
     $('mn-val-fontSize').textContent = Math.round(local.fontSize * 100) + '%'
     $('mn-val-spacing').textContent = local.spacing.toFixed(1)
     $('mn-val-sideMargin').textContent = local.sideMargin + '%'
@@ -475,11 +525,31 @@
   // 读取已保存的阅读偏好
   window.mook.prefs.get('readerStyle', null).then((saved) => {
     if (saved && typeof saved === 'object') {
-      applyStyle(saved)
+      applyStyle({
+        ...saved,
+        fontId: local.fontId,
+        fontName: local.fontName,
+        fontPath: local.fontPath
+      })
     } else {
       refreshSettingsUI()
     }
+    void loadReaderFonts()
   })
+
+  $('mn-font-select').onchange = (event) => {
+    const id = event.target.value
+    if (!id) {
+      applyStyle({ fontId: '', fontName: 'system', fontPath: '' })
+      return
+    }
+    const font = readerFonts.find((item) => item.id === id)
+    if (!font) {
+      applyStyle({ fontId: '', fontName: 'system', fontPath: '' })
+      return
+    }
+    applyStyle({ fontId: font.id, fontName: font.family, fontPath: font.url })
+  }
 
   ui.querySelectorAll('[data-step]').forEach((btn) => {
     btn.onclick = () => {
@@ -561,6 +631,7 @@
     mask.onclick = closePanels
     document.body.appendChild(mask)
     if (name === 'toc') switchTab(leftTab)
+    else if (name === 'settings') void loadReaderFonts()
   }
   $('mn-toc-btn').onclick = () => openPanel('toc')
   $('mn-settings-btn').onclick = () => openPanel('settings')

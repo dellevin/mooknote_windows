@@ -4,7 +4,7 @@
 // 返回书架时再切回本页，因此本页不内嵌阅读 iframe。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import type { ReaderBook, ReaderCategory } from '@shared/types'
+import type { ReaderBook, ReaderCategory, ReaderFont } from '@shared/types'
 
 // meta.bare=true 为独立阅读窗口；/reader-embed 无 bare，内嵌在主窗口工具栏内容区
 const route = useRoute()
@@ -380,6 +380,181 @@ function closeBackupMenu(): void {
   backupMenuOpen.value = false
 }
 
+type ReaderPageTurnStyle = 'simulation' | 'slide' | 'scroll' | 'noAnimation'
+interface ShelfReaderStyle {
+  fontSize: number
+  spacing: number
+  sideMargin: number
+  topMargin: number
+  bottomMargin: number
+  pageTurnStyle: ReaderPageTurnStyle
+  fontId: string
+  fontName: string
+  fontPath: string
+  fontColor: string
+  backgroundColor: string
+  maxColumnCount: number
+  fontWeight: number
+}
+const DEFAULT_READER_STYLE: ShelfReaderStyle = {
+  fontSize: 1.15,
+  spacing: 1.8,
+  sideMargin: 7,
+  topMargin: 44,
+  bottomMargin: 44,
+  pageTurnStyle: 'simulation',
+  fontId: '',
+  fontName: 'system',
+  fontPath: '',
+  fontColor: '#26231d',
+  backgroundColor: '#f5f1e8',
+  maxColumnCount: 1,
+  fontWeight: 400
+}
+const READER_THEMES = [
+  { name: '纸张', backgroundColor: '#f5f1e8', fontColor: '#26231d' },
+  { name: '纯白', backgroundColor: '#ffffff', fontColor: '#1f2329' },
+  { name: '护眼', backgroundColor: '#e8efe4', fontColor: '#23301f' },
+  { name: '夜间', backgroundColor: '#1e2128', fontColor: '#c8ccd4' }
+]
+const readerSettingsOpen = ref(false)
+const readerSettingsLoading = ref(false)
+const fontManagerOpen = ref(false)
+const readerFonts = ref<ReaderFont[]>([])
+const readerStyle = ref<ShelfReaderStyle>({ ...DEFAULT_READER_STYLE })
+let readerFontFaceStyle: HTMLStyleElement | null = null
+
+function registerReaderFontFaces(fonts: ReaderFont[]): void {
+  if (!readerFontFaceStyle) {
+    readerFontFaceStyle = document.createElement('style')
+    readerFontFaceStyle.id = 'reader-font-faces'
+    document.head.appendChild(readerFontFaceStyle)
+  }
+  readerFontFaceStyle.textContent = fonts
+    .map(
+      (font) => `
+        @font-face {
+          font-family: "${font.family}";
+          src: url("${font.url}");
+          font-display: swap;
+        }`
+    )
+    .join('\n')
+}
+
+async function persistReaderStyle(patch: Partial<ShelfReaderStyle>): Promise<void> {
+  readerStyle.value = { ...readerStyle.value, ...patch }
+  await window.mook.prefs.set('readerStyle', { ...readerStyle.value, fontPath: '' })
+}
+
+async function openReaderSettings(): Promise<void> {
+  closeBackupMenu()
+  readerSettingsOpen.value = true
+  readerSettingsLoading.value = true
+  try {
+    const [saved, fonts] = await Promise.all([
+      window.mook.prefs.get<Partial<ShelfReaderStyle>>('readerStyle', {}),
+      window.mook.reader.fonts()
+    ])
+    readerFonts.value = fonts
+    registerReaderFontFaces(fonts)
+    const next = { ...DEFAULT_READER_STYLE, ...saved }
+    const selected = next.fontId ? fonts.find((font) => font.id === next.fontId) : undefined
+    if (selected) {
+      next.fontName = selected.family
+      next.fontPath = selected.url
+    } else if (next.fontId) {
+      next.fontId = ''
+      next.fontName = 'system'
+      next.fontPath = ''
+      await window.mook.prefs.set('readerStyle', { ...next, fontPath: '' })
+      showToast('原阅读字体不存在，已恢复系统默认字体')
+    }
+    readerStyle.value = next
+  } finally {
+    readerSettingsLoading.value = false
+  }
+}
+
+function closeReaderSettings(): void {
+  readerSettingsOpen.value = false
+  fontManagerOpen.value = false
+}
+
+async function chooseReaderFont(id: string): Promise<void> {
+  if (!id) {
+    await persistReaderStyle({ fontId: '', fontName: 'system', fontPath: '' })
+    return
+  }
+  const font = readerFonts.value.find((item) => item.id === id)
+  if (!font) {
+    await persistReaderStyle({ fontId: '', fontName: 'system', fontPath: '' })
+    showToast('字体文件不存在，已恢复系统默认字体')
+    return
+  }
+  await persistReaderStyle({ fontId: font.id, fontName: font.family, fontPath: font.url })
+}
+
+function onReaderFontChange(event: Event): void {
+  void chooseReaderFont((event.target as HTMLSelectElement).value)
+}
+
+function fontPreviewStyle(font: ReaderFont): Record<string, string> {
+  return { fontFamily: `"${font.family}", system-ui` }
+}
+
+async function importReaderFont(): Promise<void> {
+  const result = await window.mook.reader.importFont()
+  if (!result.ok || !result.font) {
+    if (result.error !== 'canceled') showToast('字体导入失败：' + (result.error || '未知错误'))
+    return
+  }
+  readerFonts.value = await window.mook.reader.fonts()
+  registerReaderFontFaces(readerFonts.value)
+  const font = readerFonts.value.find((item) => item.id === result.font?.id) ?? result.font
+  await persistReaderStyle({ fontId: font.id, fontName: font.family, fontPath: font.url })
+  showToast(`已导入并使用“${font.name}”`)
+}
+
+async function deleteShelfFont(font: ReaderFont): Promise<void> {
+  if (font.id === readerStyle.value.fontId) {
+    showToast('当前字体正在使用，不能删除')
+    return
+  }
+  const ok = await askConfirm(`删除字体“${font.name}”`, '删除后需要重新导入才能继续使用。')
+  if (!ok) return
+  const result = await window.mook.reader.deleteFont(font.id)
+  if (!result.ok) {
+    showToast(result.error === 'in-use' ? '当前字体正在使用，不能删除' : '字体删除失败')
+    return
+  }
+  readerFonts.value = await window.mook.reader.fonts()
+  registerReaderFontFaces(readerFonts.value)
+  showToast(`已删除“${font.name}”`)
+}
+
+async function stepReaderSetting(
+  key: 'fontSize' | 'spacing' | 'sideMargin',
+  delta: number
+): Promise<void> {
+  const ranges = {
+    fontSize: [0.6, 3],
+    spacing: [1, 3],
+    sideMargin: [0, 30]
+  } as const
+  const [min, max] = ranges[key]
+  const value = Math.round((readerStyle.value[key] + delta) * 100) / 100
+  if (value < min || value > max) return
+  await persistReaderStyle({ [key]: value })
+}
+
+async function setReaderTheme(theme: (typeof READER_THEMES)[number]): Promise<void> {
+  await persistReaderStyle({
+    backgroundColor: theme.backgroundColor,
+    fontColor: theme.fontColor
+  })
+}
+
 // 收起态：点书本图标弹出的分类浮层
 const railCatMenuOpen = ref(false)
 function pickRailCat(id: string): void {
@@ -538,6 +713,8 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   window.removeEventListener('message', onReaderMessage)
+  readerFontFaceStyle?.remove()
+  readerFontFaceStyle = null
 })
 </script>
 
@@ -845,6 +1022,13 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </div>
+        <button class="btn-icon" title="阅读设置" @click="openReaderSettings">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
+            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21h-4v-.1A1.7 1.7 0 0 0 8.6 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3v-4h.1A1.7 1.7 0 0 0 4.6 8.6a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3h4v.1A1.7 1.7 0 0 0 15.4 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.15.38.36.72.64 1 .3.28.68.42 1.06.4h.1v4h-.1a1.7 1.7 0 0 0-1.7.6Z" />
+          </svg>
+        </button>
         </div>
       </div>
 
@@ -1017,6 +1201,132 @@ onBeforeUnmount(() => {
                   :disabled="!newCatName.trim()" @click="createAndPickCat">添加</button>
               </div>
             </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Transition>
+
+    <Transition name="sheet">
+      <div v-if="readerSettingsOpen" class="sheet-mask" @click.self="closeReaderSettings">
+        <div class="sheet reader-settings-sheet">
+          <div class="sheet-nav">
+            <button class="sheet-nav-btn" @click="closeReaderSettings">关闭</button>
+            <span class="sheet-nav-title">阅读设置</span>
+            <span class="reader-settings-nav-spacer"></span>
+          </div>
+          <div v-if="readerSettingsLoading" class="reader-settings-loading">加载中…</div>
+          <div v-else class="sheet-body reader-settings-body">
+            <section class="reader-settings-section">
+              <h3>阅读字体</h3>
+              <div class="reader-font-picker">
+                <select :value="readerStyle.fontId" @change="onReaderFontChange">
+                  <option value="">系统默认</option>
+                  <option v-for="font in readerFonts" :key="font.id" :value="font.id">
+                    {{ font.name }}
+                  </option>
+                </select>
+                <button type="button" class="reader-setting-button" @click="importReaderFont">导入字体</button>
+                <button type="button" class="reader-setting-button secondary"
+                  :disabled="!readerFonts.length" @click="fontManagerOpen = true">
+                  管理字体
+                </button>
+              </div>
+              <div v-if="!readerFonts.length" class="reader-settings-empty">尚未导入自定义字体</div>
+            </section>
+
+            <section class="reader-settings-section">
+              <h3>文字排版</h3>
+              <div class="reader-setting-row">
+                <span>字号</span>
+                <div class="reader-stepper">
+                  <button @click="stepReaderSetting('fontSize', -0.1)">−</button>
+                  <strong>{{ Math.round(readerStyle.fontSize * 100) }}%</strong>
+                  <button @click="stepReaderSetting('fontSize', 0.1)">＋</button>
+                </div>
+              </div>
+              <div class="reader-setting-row">
+                <span>行距</span>
+                <div class="reader-stepper">
+                  <button @click="stepReaderSetting('spacing', -0.1)">−</button>
+                  <strong>{{ readerStyle.spacing.toFixed(1) }}</strong>
+                  <button @click="stepReaderSetting('spacing', 0.1)">＋</button>
+                </div>
+              </div>
+              <div class="reader-setting-row">
+                <span>左右边距</span>
+                <div class="reader-stepper">
+                  <button @click="stepReaderSetting('sideMargin', -1)">−</button>
+                  <strong>{{ readerStyle.sideMargin }}%</strong>
+                  <button @click="stepReaderSetting('sideMargin', 1)">＋</button>
+                </div>
+              </div>
+            </section>
+
+            <section class="reader-settings-section">
+              <h3>页面</h3>
+              <div class="reader-setting-row stacked">
+                <span>翻页方式</span>
+                <div class="reader-segment">
+                  <button :class="{ on: readerStyle.pageTurnStyle === 'simulation' }"
+                    @click="persistReaderStyle({ pageTurnStyle: 'simulation' })">仿真</button>
+                  <button :class="{ on: readerStyle.pageTurnStyle === 'slide' }"
+                    @click="persistReaderStyle({ pageTurnStyle: 'slide' })">滑动</button>
+                  <button :class="{ on: readerStyle.pageTurnStyle === 'noAnimation' }"
+                    @click="persistReaderStyle({ pageTurnStyle: 'noAnimation' })">无动画</button>
+                  <button :class="{ on: readerStyle.pageTurnStyle === 'scroll' }"
+                    @click="persistReaderStyle({ pageTurnStyle: 'scroll' })">滚动</button>
+                </div>
+              </div>
+              <div class="reader-setting-row">
+                <span>分栏</span>
+                <div class="reader-segment compact">
+                  <button :class="{ on: readerStyle.maxColumnCount === 1 }"
+                    @click="persistReaderStyle({ maxColumnCount: 1 })">单栏</button>
+                  <button :class="{ on: readerStyle.maxColumnCount === 2 }"
+                    @click="persistReaderStyle({ maxColumnCount: 2 })">双栏</button>
+                </div>
+              </div>
+            </section>
+
+            <section class="reader-settings-section">
+              <h3>主题</h3>
+              <div class="reader-theme-list">
+                <button v-for="theme in READER_THEMES" :key="theme.name" type="button"
+                  :class="{ on: readerStyle.backgroundColor === theme.backgroundColor }"
+                  :title="theme.name"
+                  :style="{ backgroundColor: theme.backgroundColor }"
+                  @click="setReaderTheme(theme)">
+                  <span v-if="readerStyle.backgroundColor === theme.backgroundColor"></span>
+                </button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </Transition>
+
+    <Transition name="sheet">
+      <div v-if="fontManagerOpen" class="font-manager-mask" @click.self="fontManagerOpen = false">
+        <div class="sheet font-manager-sheet">
+          <div class="sheet-nav">
+            <button class="sheet-nav-btn" @click="fontManagerOpen = false">返回</button>
+            <span class="sheet-nav-title">管理字体</span>
+            <span class="reader-settings-nav-spacer"></span>
+          </div>
+          <div class="sheet-body font-manager-body">
+            <div v-if="!readerFonts.length" class="reader-settings-empty">尚未导入自定义字体</div>
+            <div v-for="font in readerFonts" :key="font.id" class="font-manager-item">
+              <div class="font-preview" :style="fontPreviewStyle(font)">
+                <div class="font-preview-name">{{ font.name }}</div>
+                <div class="font-preview-sample">天地玄黄，宇宙洪荒　Aa 123</div>
+              </div>
+              <button type="button"
+                :disabled="font.id === readerStyle.fontId"
+                :title="font.id === readerStyle.fontId ? '当前字体正在使用，不能删除' : `删除 ${font.name}`"
+                @click="deleteShelfFont(font)">
+                {{ font.id === readerStyle.fontId ? '使用中' : '删除' }}
+              </button>
             </div>
           </div>
         </div>
@@ -1805,6 +2115,187 @@ onBeforeUnmount(() => {
   flex: 1;
   overflow-y: auto;
   padding: 18px 16px 32px;
+}
+.reader-settings-sheet { width: 560px; max-height: min(760px, calc(100vh - 64px)); }
+.reader-settings-nav-spacer { width: 32px; justify-self: end; }
+.reader-settings-loading,
+.reader-settings-empty {
+  padding: 34px 16px;
+  text-align: center;
+  color: #9b9583;
+  font-size: 13px;
+}
+.reader-settings-body { display: grid; gap: 14px; padding: 16px; }
+.reader-settings-section {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #fff;
+}
+.reader-settings-section h3 {
+  margin: 0 0 12px;
+  color: #8a8578;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.reader-font-picker { display: flex; gap: 8px; }
+.reader-font-picker select {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid rgba(60, 50, 30, 0.16);
+  border-radius: 9px;
+  outline: none;
+  background: #f8f6f1;
+  color: #3d3a30;
+  font: inherit;
+  font-size: 13px;
+}
+.reader-setting-button {
+  padding: 0 14px;
+  border: none;
+  border-radius: 9px;
+  background: rgba(58, 54, 44, 0.92);
+  color: #f5f1e8;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.reader-setting-button.secondary {
+  background: rgba(60, 50, 30, 0.1);
+  color: #3d3a30;
+}
+.font-manager-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  background: rgba(35, 31, 22, 0.3);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 32px;
+}
+.font-manager-sheet {
+  width: 560px;
+  max-width: 100%;
+  max-height: min(720px, calc(100vh - 64px));
+}
+.font-manager-body {
+  display: grid;
+  gap: 10px;
+}
+.font-manager-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 10px 12px 14px;
+  border-radius: 12px;
+  background: #f8f6f1;
+}
+.font-preview {
+  flex: 1;
+  min-width: 0;
+}
+.font-preview-name {
+  overflow: hidden;
+  color: #2f2b24;
+  font-size: 17px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.font-preview-sample {
+  margin-top: 3px;
+  overflow: hidden;
+  color: #7c766a;
+  font-size: 13px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.font-manager-item button {
+  flex: 0 0 auto;
+  padding: 7px 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #d14b4b;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.font-manager-item button:hover:not(:disabled) { background: rgba(209, 75, 75, 0.08); }
+.font-manager-item button:disabled { color: #aaa496; cursor: not-allowed; }
+.reader-settings-section .reader-settings-empty { padding: 18px 0 4px; }
+.reader-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 42px;
+  color: #3d3a30;
+  font-size: 14px;
+}
+.reader-setting-row + .reader-setting-row { border-top: 1px solid rgba(60, 50, 30, 0.08); }
+.reader-setting-row.stacked { align-items: flex-start; flex-direction: column; gap: 9px; padding: 8px 0 12px; }
+.reader-stepper { display: flex; align-items: center; gap: 12px; }
+.reader-stepper button {
+  width: 29px;
+  height: 29px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(60, 50, 30, 0.09);
+  color: #3d3a30;
+  font: inherit;
+  font-size: 17px;
+  cursor: pointer;
+}
+.reader-stepper strong { min-width: 48px; text-align: center; font-size: 13px; }
+.reader-segment {
+  display: flex;
+  width: 100%;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(60, 50, 30, 0.08);
+}
+.reader-segment.compact { width: auto; }
+.reader-segment button {
+  flex: 1;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #7c766a;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.reader-segment button.on {
+  background: #fff;
+  color: #3d3a30;
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(60, 45, 20, 0.14);
+}
+.reader-theme-list { display: flex; gap: 15px; }
+.reader-theme-list button {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(60, 50, 30, 0.16), 0 2px 6px rgba(60, 45, 20, 0.12);
+}
+.reader-theme-list button.on { border-color: #c25a26; }
+.reader-theme-list button span {
+  position: absolute;
+  inset: 0;
+  width: 9px;
+  height: 9px;
+  margin: auto;
+  border-radius: 50%;
+  background: #c25a26;
 }
 .sheet-card {
   background: #fff;

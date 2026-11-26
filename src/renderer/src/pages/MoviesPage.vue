@@ -10,6 +10,8 @@ import {
 } from 'naive-ui'
 import { useMovieStore } from '@/stores/movie'
 import { useInfiniteScroll } from '@/utils/infiniteScroll'
+import { useMediaGridSettings } from '@/composables/useMediaGridSettings'
+import MediaGridSettings from '@/components/MediaGridSettings.vue'
 import {
   MOVIE_STATUS_LABELS,
   MOVIE_SORT_LABELS,
@@ -26,6 +28,13 @@ const store = useMovieStore()
 const dialog = useDialog()
 const { movies, loading, loadingMore, hasMore, status, sortMode, counts } = storeToRefs(store)
 const sentinel = ref<HTMLElement | null>(null)
+const {
+  autoAdapt,
+  columns: gridColumns,
+  posterWidth,
+  gridStyle,
+  reset: resetGridSettings
+} = useMediaGridSettings('movie')
 useInfiniteScroll(
   sentinel,
   () => store.loadMore(),
@@ -190,7 +199,8 @@ onMounted(() => {
         </div>
       </div>
       <div class="tool-actions">
-        <button
+        <div class="tool-action-row">
+          <button
           type="button"
           class="icon-btn"
           :disabled="refreshing"
@@ -211,6 +221,16 @@ onMounted(() => {
           </svg>
           <span>回收站</span>
         </button>
+        </div>
+        <MediaGridSettings
+          :auto-adapt="autoAdapt"
+          :columns="gridColumns"
+          :poster-width="posterWidth"
+          @update:auto-adapt="autoAdapt = $event"
+          @update:columns="gridColumns = $event"
+          @update:poster-width="posterWidth = $event"
+          @restore="resetGridSettings"
+        />
       </div>
       <div class="tabs">
         <button
@@ -228,7 +248,12 @@ onMounted(() => {
 
     <NSpin :show="loading">
       <EmptyState v-if="!movies.length && !loading" kind="movie" description="还没有影视，点右下角按钮添加" />
-      <div v-else class="grid">
+      <div
+        v-else
+        class="grid"
+        :class="{ 'auto-adapt': autoAdapt }"
+        :style="gridStyle"
+      >
         <PosterCard
           v-for="m in movies"
           :key="m.id"
@@ -395,6 +420,11 @@ onMounted(() => {
   gap: 6px;
   flex-shrink: 0;
 }
+.tool-action-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .icon-btn {
   height: 34px;
   padding: 0 16px;
@@ -470,9 +500,16 @@ onMounted(() => {
 }
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(
+    var(--media-grid-columns),
+    minmax(0, var(--media-poster-width))
+  );
+  justify-content: space-between;
   gap: 18px 16px;
   align-content: start;
+}
+.grid.auto-adapt {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
 }
 .load-more {
   padding: 18px 0 6px;

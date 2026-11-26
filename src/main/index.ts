@@ -8,7 +8,9 @@ import {
   dialog,
   Tray,
   Menu,
-  nativeImage
+  nativeImage,
+  screen,
+  type Rectangle
 } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
@@ -77,6 +79,42 @@ function resolveImagePath(raw: string): string | null {
 // tray  直接最小化到系统托盘
 // quit  直接退出程序
 type CloseAction = 'ask' | 'tray' | 'quit'
+type WindowState = {
+  bounds: Rectangle
+  maximized: boolean
+}
+
+const DEFAULT_WINDOW_BOUNDS = { width: 1280, height: 820 }
+const MIN_WINDOW_WIDTH = 900
+const MIN_WINDOW_HEIGHT = 600
+
+function getSavedWindowState(): WindowState | null {
+  const state = prefs.get<Partial<WindowState> | null>('mainWindowState', null)
+  const bounds = state?.bounds
+  if (
+    !bounds ||
+    !Number.isFinite(bounds.x) ||
+    !Number.isFinite(bounds.y) ||
+    !Number.isFinite(bounds.width) ||
+    !Number.isFinite(bounds.height)
+  ) {
+    return null
+  }
+
+  const workArea = screen.getDisplayMatching(bounds).workArea
+  const width = Math.min(Math.max(Math.round(bounds.width), MIN_WINDOW_WIDTH), workArea.width)
+  const height = Math.min(Math.max(Math.round(bounds.height), MIN_WINDOW_HEIGHT), workArea.height)
+  const x = Math.min(
+    Math.max(Math.round(bounds.x), workArea.x),
+    workArea.x + workArea.width - width
+  )
+  const y = Math.min(
+    Math.max(Math.round(bounds.y), workArea.y),
+    workArea.y + workArea.height - height
+  )
+
+  return { bounds: { x, y, width, height }, maximized: state.maximized === true }
+}
 
 // 托盘菜单/真正退出时置 true，放行 close
 let isQuitting = false
@@ -123,13 +161,14 @@ function createTray(win: BrowserWindow): void {
 }
 
 function createWindow(): BrowserWindow {
+  const savedState = getSavedWindowState()
+
   // 窗口始终不透明浅色。Win11 Mica 依赖 DWM 合成，无边框窗口最大化/还原时会
   // 间歇性回退成纯黑且无法可靠恢复，故不启用任何透明材质。
   const win = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 900,
-    minHeight: 600,
+    ...(savedState?.bounds ?? DEFAULT_WINDOW_BOUNDS),
+    minWidth: MIN_WINDOW_WIDTH,
+    minHeight: MIN_WINDOW_HEIGHT,
     show: false,
     frame: false,
     titleBarStyle: 'hidden',
@@ -149,10 +188,17 @@ function createWindow(): BrowserWindow {
     }
   })
 
-  win.on('ready-to-show', () => win.show())
+  win.on('ready-to-show', () => {
+    if (savedState?.maximized) win.maximize()
+    win.show()
+  })
 
   // 关闭按钮：按设置最小化到托盘 / 退出 / 每次询问（询问用渲染层自定义弹窗）
   win.on('close', (e) => {
+    prefs.set('mainWindowState', {
+      bounds: win.getNormalBounds(),
+      maximized: win.isMaximized()
+    } satisfies WindowState)
     if (isQuitting) return
     e.preventDefault()
     const action = prefs.get<CloseAction>('closeAction', 'ask')
@@ -286,14 +332,14 @@ app.whenReady().then(() => {
     return net.fetch(pathToFileURL(filePath).toString())
   })
 
-  // 远程封面代理：mookremote://<tmdb|bgm|vip>/?u=<encodeURIComponent(远程地址)>
+  // 远程封面代理：mookremote://<tmdb|bgm|vip|douban>/?u=<encodeURIComponent(远程地址)>
   // 渲染层 <img> 直连远程地址不走 undici 代理，这里由主进程按各源配置的代理取回再返回
   protocol.handle('mookremote', async (request) => {
     try {
       const u = new URL(request.url)
-      const source = u.hostname as 'tmdb' | 'bgm' | 'vip'
+      const source = u.hostname as 'tmdb' | 'bgm' | 'vip' | 'douban'
       const remote = u.searchParams.get('u') ?? ''
-      if (!['tmdb', 'bgm', 'vip'].includes(source) || !/^https?:\/\//i.test(remote)) {
+      if (!['tmdb', 'bgm', 'vip', 'douban'].includes(source) || !/^https?:\/\//i.test(remote)) {
         return new Response('Bad Request', { status: 400 })
       }
       const buf = await downloadRemoteImage(remote, source)

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { NButton, NEmpty, NSpin, NTag, useDialog } from 'naive-ui'
-import type { Playlist } from '@shared/types'
+import { NButton, NEmpty, NInput, NSelect, NSpin, NTag, useDialog } from 'naive-ui'
+import type { Playlist, PlaylistType } from '@shared/types'
 import { PLAYLIST_TYPE_LABELS } from '@shared/types'
 import PlaylistCover from '@/components/playlist/PlaylistCover.vue'
 import PlaylistFormModal from '@/components/playlist/PlaylistFormModal.vue'
@@ -16,6 +16,28 @@ const playlists = ref<PlaylistCard[]>([])
 const loading = ref(false)
 const formShow = ref(false)
 const editPlaylist = ref<Playlist | null>(null)
+const keyword = ref('')
+const typeFilter = ref<'' | PlaylistType>('')
+
+const typeOptions: { label: string; value: '' | PlaylistType }[] = [
+  { label: '全部片单', value: '' },
+  { label: '书籍', value: 'book' },
+  { label: '影视', value: 'movie' },
+  { label: '游戏', value: 'game' },
+  { label: '全部类型', value: 'all' }
+]
+
+const filteredPlaylists = computed(() => {
+  const q = keyword.value.trim().toLocaleLowerCase()
+  return playlists.value.filter((p) => {
+    if (typeFilter.value && p.type !== typeFilter.value) return false
+    if (!q) return true
+    return (
+      p.name.toLocaleLowerCase().includes(q) ||
+      p.description.toLocaleLowerCase().includes(q)
+    )
+  })
+})
 
 const dialog = useDialog()
 
@@ -46,8 +68,13 @@ function openCard(p: Playlist): void {
 // 多选批量删除（与影视/书籍/游戏页一致，移入回收站可恢复）
 const selectMode = ref(false)
 const selectedIds = ref<Set<string>>(new Set())
+watch([keyword, typeFilter], () => {
+  selectedIds.value = new Set()
+})
 const allSelected = computed(
-  () => playlists.value.length > 0 && selectedIds.value.size === playlists.value.length
+  () =>
+    filteredPlaylists.value.length > 0 &&
+    filteredPlaylists.value.every((p) => selectedIds.value.has(p.id))
 )
 function enterSelect(): void {
   selectMode.value = true
@@ -64,9 +91,13 @@ function toggleSelect(id: string): void {
   selectedIds.value = next
 }
 function toggleSelectAll(): void {
-  selectedIds.value = allSelected.value
-    ? new Set()
-    : new Set(playlists.value.map((p) => p.id))
+  const next = new Set(selectedIds.value)
+  if (allSelected.value) {
+    filteredPlaylists.value.forEach((p) => next.delete(p.id))
+  } else {
+    filteredPlaylists.value.forEach((p) => next.add(p.id))
+  }
+  selectedIds.value = next
 }
 function batchDelete(): void {
   const n = selectedIds.value.size
@@ -92,7 +123,24 @@ function batchDelete(): void {
     <div class="toolbar">
       <h2 class="page-title">片单</h2>
       <div class="tools">
-        <NButton size="small" quaternary :disabled="!playlists.length" @click="enterSelect">
+        <NInput
+          v-model:value="keyword"
+          placeholder="搜索片单名称 / 简介"
+          clearable
+          size="small"
+          class="search"
+        />
+        <NSelect
+          v-model:value="typeFilter"
+          :options="typeOptions"
+          size="small"
+          class="type-filter"
+          :consistent-menu-width="false"
+        />
+        <span v-if="keyword.trim() || typeFilter" class="result-count">
+          {{ filteredPlaylists.length }} 个
+        </span>
+        <NButton size="small" quaternary :disabled="!filteredPlaylists.length" @click="enterSelect">
           <template #icon>
             <svg class="ic-multi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="m3 17 2 2 4-4" />
@@ -110,9 +158,14 @@ function batchDelete(): void {
 
     <NSpin :show="loading">
       <NEmpty v-if="!playlists.length && !loading" description="还没有片单" class="empty" />
+      <NEmpty
+        v-else-if="!filteredPlaylists.length && !loading"
+        description="没有匹配的片单"
+        class="empty"
+      />
       <div v-else class="grid">
         <div
-          v-for="p in playlists"
+          v-for="p in filteredPlaylists"
           :key="p.id"
           class="pl-card"
           :class="{ picked: selectMode && selectedIds.has(p.id) }"
@@ -181,6 +234,17 @@ function batchDelete(): void {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+.search {
+  width: min(300px, 32vw);
+}
+.type-filter {
+  width: 120px;
+}
+.result-count {
+  font-size: 12px;
+  color: #8a909c;
+  white-space: nowrap;
 }
 .ic-multi {
   width: 15px;

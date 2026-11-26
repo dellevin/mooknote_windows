@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   NModal,
@@ -13,6 +13,7 @@ import {
 } from 'naive-ui'
 import TmdbPanel from '@/components/search/TmdbPanel.vue'
 import BgmPanel from '@/components/search/BgmPanel.vue'
+import DoubanPanel from '@/components/search/DoubanPanel.vue'
 import { vipToMovie, vipToBook, normalizeTitle } from '@/components/search/importHelper'
 import { MOVIE_STATUS_LABELS, BOOK_STATUS_LABELS } from '@shared/types'
 import type { MovieInput, BookInput } from '@shared/types'
@@ -27,8 +28,15 @@ const router = useRouter()
 const message = useMessage()
 
 const show = ref(false)
-const tab = ref<'local' | 'vip' | 'tmdb' | 'bgm'>('local')
-// 每次打开弹窗自增：用作 TMDB/Bangumi 子面板的 key，强制重新挂载、清空上次的搜索状态
+const tab = ref<'local' | 'vip' | 'tmdb' | 'bgm' | 'douban'>('local')
+const vipEnabled = ref(true)
+const tmdbEnabled = ref(true)
+const bgmEnabled = ref(true)
+const doubanEnabled = ref(true)
+const hasOnlineSource = computed(
+  () => vipEnabled.value || tmdbEnabled.value || bgmEnabled.value || doubanEnabled.value
+)
+// 每次打开弹窗自增：用作在线搜索子面板的 key，强制重新挂载、清空上次的搜索状态
 const openSeq = ref(0)
 
 // ── 本地搜索：聚合 影视/书籍/游戏/笔记/人物 ──
@@ -230,7 +238,7 @@ async function searchVip(targetPage = 1): Promise<void> {
   }
 }
 
-// VIP 详情弹窗（VIP 无详情接口，用搜索结果 + raw 字段展示）
+// 增强搜索结果详情弹窗
 const vipDetailShow = ref(false)
 const vipDetail = ref<VipItem | null>(null)
 const vipChoosing = ref(false)
@@ -255,7 +263,7 @@ function stripHtml(s: string): string {
     .trim()
 }
 function vipSummary(): string {
-  return stripHtml(vRaw('vod_content') || vRaw('vod_blurb') || vRaw('summary'))
+  return stripHtml(vRaw('vod_content') || vRaw('vod_blurb') || vRaw('intro') || vRaw('summary'))
 }
 function vipPeople(label: string): string {
   return vRaw(label)
@@ -316,6 +324,28 @@ function reset(): void {
   vipPage.value = 1
   vipTotalPages.value = 1
 }
+
+async function loadSourceSettings(): Promise<void> {
+  openSeq.value++
+  const [enhanced, tmdb, bgm, douban] = await Promise.all([
+    window.mook.prefs.get<boolean>('enhancedSearchEnabled', true),
+    window.mook.prefs.get<boolean>('tmdbSearchEnabled', true),
+    window.mook.prefs.get<boolean>('bangumiSearchEnabled', true),
+    window.mook.prefs.get<boolean>('doubanSearchEnabled', true)
+  ])
+  vipEnabled.value = enhanced !== false
+  tmdbEnabled.value = tmdb !== false
+  bgmEnabled.value = bgm !== false
+  doubanEnabled.value = douban !== false
+  if (!hasOnlineSource.value) tab.value = 'local'
+}
+
+onMounted(loadSourceSettings)
+
+watch(show, (visible) => {
+  if (visible) void loadSourceSettings()
+  else reset()
+})
 </script>
 
 <template>
@@ -335,9 +365,13 @@ function reset(): void {
     preset="card"
     title="搜索"
     :style="{ width: '880px', maxWidth: 'calc(100vw - 48px)' }"
-    @update:show="(v: boolean) => { if (v) openSeq++; else reset() }"
   >
-    <NTabs v-model:value="tab" type="line" animated>
+    <NTabs
+      v-model:value="tab"
+      type="line"
+      animated
+      :class="{ 'single-source': !hasOnlineSource }"
+    >
       <!-- 本地 -->
       <NTabPane name="local" tab="本地搜索">
         <div class="local-search">
@@ -405,7 +439,7 @@ function reset(): void {
       </NTabPane>
 
       <!-- 增强 -->
-      <NTabPane name="vip" tab="增强搜索">
+      <NTabPane v-if="vipEnabled" name="vip" tab="增强搜索">
         <div class="local-search vip-search">
           <div class="kind-toggle">
             <button
@@ -491,13 +525,18 @@ function reset(): void {
       </NTabPane>
 
       <!-- TMDB -->
-      <NTabPane name="tmdb" tab="TMDB搜索">
+      <NTabPane v-if="tmdbEnabled" name="tmdb" tab="TMDB搜索">
         <TmdbPanel :key="'tmdb-' + openSeq" />
       </NTabPane>
 
       <!-- Bangumi -->
-      <NTabPane name="bgm" tab="Bangumi搜索">
+      <NTabPane v-if="bgmEnabled" name="bgm" tab="Bangumi搜索">
         <BgmPanel :key="'bgm-' + openSeq" />
+      </NTabPane>
+
+      <!-- 豆瓣 -->
+      <NTabPane v-if="doubanEnabled" name="douban" tab="豆瓣搜索">
+        <DoubanPanel :key="'douban-' + openSeq" />
       </NTabPane>
     </NTabs>
 
@@ -953,5 +992,8 @@ function reset(): void {
 .pg {
   font-size: 12.5px;
   color: #5b616c;
+}
+.single-source :deep(.n-tabs-nav) {
+  display: none;
 }
 </style>

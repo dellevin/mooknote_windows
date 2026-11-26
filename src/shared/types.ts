@@ -304,7 +304,7 @@ export type CharacterInput = Omit<Character, 'createdAt' | 'updatedAt' | 'isDele
 export type CharacterKind = MediaKind
 
 // ========== 片单 ==========
-export type PlaylistType = 'movie' | 'book' | 'game'
+export type PlaylistType = 'movie' | 'book' | 'game' | 'all'
 
 export interface Playlist {
   id: string
@@ -330,6 +330,7 @@ export interface PlaylistItemView {
   itemId: string
   sortOrder: number
   addedAt: string
+  type: Exclude<PlaylistType, 'all'>
   title: string
   coverPath: string | null
   status: string
@@ -340,7 +341,8 @@ export interface PlaylistItemView {
 export const PLAYLIST_TYPE_LABELS: Record<PlaylistType, string> = {
   movie: '影视',
   book: '书籍',
-  game: '游戏'
+  game: '游戏',
+  all: '全部类型'
 }
 
 // ========== 笔记 ==========
@@ -564,6 +566,24 @@ export interface HomeStats {
   totalCount: number
 }
 
+export type HomeTimelineKind = 'movie' | 'book' | 'game' | 'note' | 'person'
+
+export interface HomeTimelineItem {
+  kind: HomeTimelineKind
+  id: string
+  title: string
+  cover: string | null
+  status: string | null
+  rating: number | null
+  description: string | null
+  createdAt: string
+}
+
+export interface HomeTimelinePage {
+  items: HomeTimelineItem[]
+  hasMore: boolean
+}
+
 export interface GalleryImage {
   path: string
   category: string
@@ -655,6 +675,42 @@ export interface BgmInfoboxItem {
 export interface BgmDetail extends BgmSearchItem {
   infobox: BgmInfoboxItem[]
   totalEps: number
+}
+
+export type DoubanMediaType = 'movie' | 'tv' | 'book'
+
+export interface DoubanSearchItem {
+  id: string
+  type: DoubanMediaType
+  typeName: string
+  title: string
+  subtitle: string
+  coverUrl: string
+  rating: string
+  year: string
+}
+
+export interface DoubanDetail {
+  type: DoubanMediaType
+  title: string
+  originalTitle: string
+  year: string
+  rating: number | null
+  ratingCount: number
+  coverUrl: string
+  intro: string
+  genres: string[]
+  directors: string[]
+  actors: string[]
+  alternateTitles: string[]
+  countries: string[]
+  durations: string[]
+  episodesCount: number | null
+  authors: string[]
+  translators: string[]
+  publisher: string
+  isbn: string
+  publishDate: string
 }
 
 // ========== 备份 / WebDAV ==========
@@ -762,6 +818,13 @@ export interface ReaderBook {
   percentage: number
   chapterTitle: string | null
   categoryIds: string[]
+}
+
+export interface ReaderFont {
+  id: string
+  name: string
+  family: string
+  url: string
 }
 
 export interface ReaderCategory {

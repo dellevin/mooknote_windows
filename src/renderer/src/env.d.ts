@@ -44,6 +44,9 @@ import type {
   CustomModuleItemInput,
   StatsOverview,
   HomeStats,
+  HomeTimelineItem,
+  HomeTimelineKind,
+  HomeTimelinePage,
   CalendarEntry,
   GalleryImage,
   TmdbSearchItem,
@@ -53,6 +56,9 @@ import type {
   TmdbPersonInfo,
   BgmSearchItem,
   BgmDetail,
+  DoubanSearchItem,
+  DoubanDetail,
+  DoubanMediaType,
   WebDavConfig,
   RestoreOutcome,
   SyncOutcome,
@@ -65,6 +71,7 @@ import type {
   EngineScanResult,
   PickedColor,
   ReaderBook,
+  ReaderFont,
   ReaderCategory,
   ReaderAnnotation
 } from '@shared/types'
@@ -326,6 +333,8 @@ interface MookApi {
     calendar: (mode: 0 | 1) => Promise<CalendarEntry[]>
     gallery: () => Promise<GalleryImage[]>
     home: () => Promise<HomeStats>
+    randomMedia: () => Promise<HomeTimelineItem | null>
+    timeline: (offset?: number, limit?: number, kinds?: HomeTimelineKind[]) => Promise<HomeTimelinePage>
     dayItems: (
       day: string
     ) => Promise<{ kind: string; id: string; title: string; cover: string | null }[]>
@@ -345,6 +354,15 @@ interface MookApi {
   search: {
     tmdbTest: (token: string, authType: string, proxy: string) => Promise<string>
     bgmTest: (token: string, proxy: string) => Promise<boolean>
+    doubanLogin: () => Promise<string | null>
+    doubanTest: (cookies: string, proxy: string) => Promise<boolean>
+    doubanSearch: (
+      segment: 'mix' | 'book' | 'movie',
+      query: string,
+      start: number
+    ) => Promise<{ results: DoubanSearchItem[]; total: number; start: number }>
+    doubanDetail: (type: DoubanMediaType, id: string) => Promise<DoubanDetail>
+    doubanImage: (url: string) => Promise<string | null>
     tmdbSearch: (
       query: string,
       page: number
@@ -357,7 +375,7 @@ interface MookApi {
     bgmDetail: (id: number) => Promise<BgmDetail>
     downloadImage: (
       url: string,
-      source: 'tmdb' | 'bgm' | 'vip',
+      source: 'tmdb' | 'bgm' | 'vip' | 'douban',
       category: 'movies' | 'books' | 'games',
       entityId: string
     ) => Promise<string | null>
@@ -515,6 +533,9 @@ interface MookApi {
     bookUrl: (id: string) => Promise<string | null>
     backShelf: () => Promise<boolean>
     pickCover: (id: string) => Promise<ReaderBook | null>
+    fonts: () => Promise<ReaderFont[]>
+    importFont: () => Promise<{ ok: boolean; font?: ReaderFont; error?: string }>
+    deleteFont: (id: string) => Promise<{ ok: boolean; error?: string }>
     saveProgress: (payload: {
       bookId: string
       cfi: string

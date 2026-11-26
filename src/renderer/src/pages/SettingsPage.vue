@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, nextTick, onMounted, ref } from 'vue'
+import { computed, h, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   NButton,
@@ -60,7 +60,8 @@ const message = useMessage()
 const dialog = useDialog()
 const router = useRouter()
 const exporting = ref<string | null>(null)
-const activeMenu = ref('float')
+// 每次进入设置默认回到顶部、高亮第一个 tab，不记忆上次选择
+const activeMenu = ref(MENU[0].id)
 // 悬浮球页内部的左侧子菜单，默认进入 OCR
 const FLOAT_SUBS = [
   { id: 'general', label: '悬浮球' },
@@ -108,6 +109,7 @@ const filteredFloatModules = computed(() => {
 const SEARCH_SUBS = [
   { id: 'tmdb', label: 'TMDB' },
   { id: 'bgm', label: 'Bangumi' },
+  { id: 'douban', label: '豆瓣' },
   { id: 'vip', label: '增强搜索' }
 ] as const
 const searchSub = ref<(typeof SEARCH_SUBS)[number]['id']>('tmdb')
@@ -126,7 +128,6 @@ function onPanelsScroll(e: Event): void {
 
 function jumpTo(id: string): void {
   activeMenu.value = id
-  void window.mook.prefs.set('settingsActiveTab', id)
   document
     .getElementById(`set-${id}`)
     ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -243,11 +244,23 @@ const authOptions: SelectOption[] = [
 const tmdbToken = ref('')
 const tmdbAuthType = ref<'bearer' | 'apikey'>('bearer')
 const tmdbProxy = ref('')
+const tmdbEnabled = ref(true)
 const bgmToken = ref('')
 const bgmProxy = ref('')
+const bgmEnabled = ref(true)
 const testing = ref<string | null>(null)
 const savingTmdb = ref(false)
 const savingBgm = ref(false)
+
+async function onTmdbEnabledToggle(v: boolean): Promise<void> {
+  tmdbEnabled.value = v
+  await window.mook.prefs.set('tmdbSearchEnabled', v)
+}
+
+async function onBgmEnabledToggle(v: boolean): Promise<void> {
+  bgmEnabled.value = v
+  await window.mook.prefs.set('bangumiSearchEnabled', v)
+}
 
 async function saveTmdb(): Promise<void> {
   savingTmdb.value = true
@@ -309,9 +322,78 @@ async function testBgm(): Promise<void> {
   }
 }
 
+// ── 豆瓣搜索（配置键与 App 版一致） ──
+const doubanEnabled = ref(true)
+const doubanCookies = ref('')
+const doubanProxy = ref('')
+const doubanLoggingIn = ref(false)
+const savingDouban = ref(false)
+const doubanLoggedIn = computed(() => {
+  try {
+    const value = JSON.parse(doubanCookies.value) as { dbcl2?: unknown }
+    return typeof value.dbcl2 === 'string' && value.dbcl2.length > 0
+  } catch {
+    return false
+  }
+})
+
+async function onDoubanEnabledToggle(v: boolean): Promise<void> {
+  doubanEnabled.value = v
+  await window.mook.prefs.set('doubanSearchEnabled', v)
+}
+
+async function saveDouban(): Promise<void> {
+  savingDouban.value = true
+  try {
+    await window.mook.prefs.set('doubanProxy', doubanProxy.value.trim())
+    message.success('豆瓣配置已保存')
+  } finally {
+    savingDouban.value = false
+  }
+}
+
+async function loginDouban(): Promise<void> {
+  doubanLoggingIn.value = true
+  try {
+    const cookies = await window.mook.search.doubanLogin()
+    if (!cookies) return
+    doubanCookies.value = cookies
+    await window.mook.prefs.set('doubanCookies', cookies)
+    message.success('豆瓣登录成功')
+  } catch (e) {
+    message.error('豆瓣登录失败：' + String(e))
+  } finally {
+    doubanLoggingIn.value = false
+  }
+}
+
+async function testDouban(): Promise<void> {
+  if (!doubanLoggedIn.value) {
+    message.warning('请先登录豆瓣')
+    return
+  }
+  testing.value = 'douban'
+  try {
+    const ok = await window.mook.search.doubanTest(
+      doubanCookies.value,
+      doubanProxy.value.trim()
+    )
+    ok ? message.success('豆瓣登录态有效') : message.error('登录已失效，请重新登录')
+  } finally {
+    testing.value = null
+  }
+}
+
+async function clearDouban(): Promise<void> {
+  doubanCookies.value = ''
+  await window.mook.prefs.set('doubanCookies', '')
+  message.success('已清除豆瓣登录信息')
+}
+
 // ── 增强搜索（VIP 服务，prefs 键与 App 版一致） ──
 const movieVipToken = ref('')
 const bookVipToken = ref('')
+const enhancedEnabled = ref(true)
 const savingEnhanced = ref(false)
 const testingEnhanced = ref(false)
 // null=未测试/测试中, true=有效, false=无效
@@ -323,12 +405,16 @@ const tokenDocShow = ref(false)
 const tokenDocLoading = ref(false)
 const tokenDocHtml = ref('')
 
+async function onEnhancedEnabledToggle(v: boolean): Promise<void> {
+  enhancedEnabled.value = v
+  await window.mook.prefs.set('enhancedSearchEnabled', v)
+}
+
 async function saveEnhanced(): Promise<void> {
   savingEnhanced.value = true
   try {
     await window.mook.prefs.set('movieSearchToken', movieVipToken.value.trim())
     await window.mook.prefs.set('bookSearchToken', bookVipToken.value.trim())
-    await window.mook.prefs.set('enhancedSearchEnabled', true)
     message.success('已保存')
   } catch (e) {
     message.error('保存失败：' + String(e))
@@ -1061,10 +1147,18 @@ onMounted(async () => {
   tmdbToken.value = await window.mook.prefs.get<string>('tmdbApiToken', '')
   tmdbAuthType.value = await window.mook.prefs.get<'bearer' | 'apikey'>('tmdbAuthType', 'bearer')
   tmdbProxy.value = await window.mook.prefs.get<string>('tmdbProxy', '')
+  tmdbEnabled.value =
+    (await window.mook.prefs.get<boolean>('tmdbSearchEnabled', true)) !== false
   bgmToken.value = await window.mook.prefs.get<string>('bangumiAccessToken', '')
   bgmProxy.value = await window.mook.prefs.get<string>('bangumiProxy', '')
-  // 增强搜索默认开启
-  void window.mook.prefs.set('enhancedSearchEnabled', true)
+  bgmEnabled.value =
+    (await window.mook.prefs.get<boolean>('bangumiSearchEnabled', true)) !== false
+  doubanEnabled.value =
+    (await window.mook.prefs.get<boolean>('doubanSearchEnabled', true)) !== false
+  doubanCookies.value = await window.mook.prefs.get<string>('doubanCookies', '')
+  doubanProxy.value = await window.mook.prefs.get<string>('doubanProxy', '')
+  enhancedEnabled.value =
+    (await window.mook.prefs.get<boolean>('enhancedSearchEnabled', true)) !== false
   movieVipToken.value = await window.mook.prefs.get<string>('movieSearchToken', '')
   bookVipToken.value = await window.mook.prefs.get<string>('bookSearchToken', '')
 
@@ -1080,13 +1174,6 @@ onMounted(async () => {
     (await window.mook.prefs.get<boolean>('ocrMenuEnabled', true)) !== false
   shotEnabled.value = (await window.mook.prefs.get<boolean>('shotEnabled', true)) !== false
   colorEnabled.value = (await window.mook.prefs.get<boolean>('colorEnabled', true)) !== false
-  // 恢复上次选中的 tab，并把对应面板滚动到顶部（默认悬浮球页）
-  const saved = await window.mook.prefs.get<string>('settingsActiveTab', 'float')
-  if (MENU.some((m) => m.id === saved)) {
-    activeMenu.value = saved
-    await nextTick()
-    document.getElementById(`set-${saved}`)?.scrollIntoView({ block: 'start' })
-  }
 })
 </script>
 
@@ -1261,6 +1348,11 @@ onMounted(async () => {
                 </p>
 
                 <div class="form-row">
+                  <label class="lbl">启用 TMDB 搜索</label>
+                  <NSwitch :value="tmdbEnabled" @update:value="onTmdbEnabledToggle" />
+                </div>
+
+                <div class="form-row">
                   <label class="lbl">鉴权方式</label>
                   <NSelect
                     v-model:value="tmdbAuthType"
@@ -1314,6 +1406,11 @@ onMounted(async () => {
                 </p>
 
                 <div class="form-row">
+                  <label class="lbl">启用 Bangumi 搜索</label>
+                  <NSwitch :value="bgmEnabled" @update:value="onBgmEnabledToggle" />
+                </div>
+
+                <div class="form-row">
                   <label class="lbl">Token</label>
                   <NInput
                     v-model:value="bgmToken"
@@ -1343,12 +1440,83 @@ onMounted(async () => {
                 </NSpace>
               </template>
 
+              <!-- 豆瓣 -->
+              <template v-else-if="searchSub === 'douban'">
+                <h3 class="sub-main-title">豆瓣搜索</h3>
+                <p class="hint">
+                  未登录可使用综合搜索；登录后支持书籍、影视分类搜索和深度翻页。登录凭证仅保存在本机。
+                </p>
+
+                <div class="form-row">
+                  <label class="lbl">启用豆瓣搜索</label>
+                  <NSwitch :value="doubanEnabled" @update:value="onDoubanEnabledToggle" />
+                </div>
+                <div class="form-row">
+                  <label class="lbl">登录状态</label>
+                  <NTag
+                    size="small"
+                    :type="doubanLoggedIn ? 'success' : 'default'"
+                    :bordered="false"
+                  >
+                    {{ doubanLoggedIn ? '已登录' : '未登录' }}
+                  </NTag>
+                </div>
+                <div class="form-row">
+                  <label class="lbl">HTTP 代理</label>
+                  <NInput
+                    v-model:value="doubanProxy"
+                    size="small"
+                    placeholder="http://127.0.0.1:7890（仅搜索接口，可留空）"
+                    class="ctrl"
+                  />
+                </div>
+
+                <NSpace :size="10" class="save-row">
+                  <NButton
+                    size="small"
+                    type="primary"
+                    :loading="doubanLoggingIn"
+                    @click="loginDouban"
+                  >
+                    {{ doubanLoggedIn ? '重新登录豆瓣' : '登录豆瓣' }}
+                  </NButton>
+                  <NButton
+                    size="small"
+                    :disabled="!doubanLoggedIn"
+                    :loading="testing === 'douban'"
+                    @click="testDouban"
+                  >
+                    测试登录态
+                  </NButton>
+                  <NButton size="small" :loading="savingDouban" @click="saveDouban">
+                    保存代理
+                  </NButton>
+                  <NButton
+                    v-if="doubanLoggedIn"
+                    size="small"
+                    type="error"
+                    secondary
+                    @click="clearDouban"
+                  >
+                    清除登录信息
+                  </NButton>
+                </NSpace>
+                <p class="hint douban-tip">
+                  登录时会打开独立豆瓣窗口，登录成功后自动保存 dbcl2、bid、ck。请避免高频搜索，以免触发账号风控；封面图片始终直连。
+                </p>
+              </template>
+
               <!-- 增强搜索 -->
               <template v-else>
                 <h3 class="sub-main-title">增强搜索</h3>
                 <p class="hint">
                   开发者自己创建的一个搜索功能，可以搜索书籍影视等信息汇集了7w+影视数据，300w+书籍数据
                 </p>
+
+                <div class="form-row">
+                  <label class="lbl">启用增强搜索</label>
+                  <NSwitch :value="enhancedEnabled" @update:value="onEnhancedEnabledToggle" />
+                </div>
 
                 <div class="form-row vip-row">
                   <label class="lbl">影视增强 Token</label>
@@ -2604,6 +2772,12 @@ onMounted(async () => {
   font-weight: 700;
   color: var(--text-strong);
   margin-bottom: 10px;
+}
+
+/* ── 豆瓣搜索 ── */
+.douban-tip {
+  margin-top: 14px;
+  line-height: 1.7;
 }
 
 /* ── 增强搜索 ── */

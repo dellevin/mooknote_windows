@@ -435,6 +435,7 @@ export class Paginator extends HTMLElement {
   #top
   #background
   #container
+  #pageTurnShade
   // #header
   // #footer
   #view
@@ -525,6 +526,17 @@ export class Paginator extends HTMLElement {
         #container::-webkit-scrollbar {
             display: none;  /* Safari and Chrome */
         }
+        #page-turn-shade {
+            position: absolute;
+            inset: 0;
+            z-index: 2;
+            pointer-events: none;
+            opacity: 0;
+            background: linear-gradient(90deg, transparent 54%, rgba(27, 20, 12, .26) 100%);
+        }
+        @media (prefers-reduced-motion: reduce) {
+            #page-turn-shade { display: none; }
+        }
         :host([flow="scrolled"]) #container {
             grid-column: 1 / -1;
             grid-row: 2;
@@ -561,12 +573,14 @@ export class Paginator extends HTMLElement {
         <div id="top">
             <div id="background" part="filter"></div>
             <div id="container"></div>
+            <div id="page-turn-shade" aria-hidden="true"></div>
         </div>
         `
 
     this.#top = this.#root.getElementById('top')
     this.#background = this.#root.getElementById('background')
     this.#container = this.#root.getElementById('container')
+    this.#pageTurnShade = this.#root.getElementById('page-turn-shade')
     // this.#header = this.#root.getElementById('header')
     // this.#footer = this.#root.getElementById('footer')
 
@@ -1289,28 +1303,28 @@ export class Paginator extends HTMLElement {
     const resolved = await target
     if (this.#canGoToIndex(resolved.index)) return this.#goTo(resolved)
   }
-  #scrollPrev(distance) {
+  #scrollPrev(distance, shouldAnimate = true) {
     if (!this.#view) return true
     if (this.scrolled) {
       if (this.start > 0) return this.#scrollTo(
-        Math.max(0, this.start - (distance ?? this.size)), null, { animate: true })
+        Math.max(0, this.start - (distance ?? this.size)), null, { animate: shouldAnimate })
       return true
     }
     if (this.atStart) return
     const page = this.page - 1
-    return this.#scrollToPage(page, 'page', { animate: true }).then(() => page <= 0)
+    return this.#scrollToPage(page, 'page', { animate: shouldAnimate }).then(() => page <= 0)
   }
-  #scrollNext(distance) {
+  #scrollNext(distance, shouldAnimate = true) {
     if (!this.#view) return true
     if (this.scrolled) {
       if (this.viewSize - this.end > 2) return this.#scrollTo(
-        Math.min(this.viewSize, distance ? this.start + distance : this.end), null, { animate: true })
+        Math.min(this.viewSize, distance ? this.start + distance : this.end), null, { animate: shouldAnimate })
       return true
     }
     if (this.atEnd) return
     const page = this.page + 1
     const pages = this.pages
-    return this.#scrollToPage(page, 'page', { animate: true }).then(() => page >= pages - 1)
+    return this.#scrollToPage(page, 'page', { animate: shouldAnimate }).then(() => page >= pages - 1)
   }
   get atStart() {
     return this.#adjacentIndex(-1) == null && this.page <= 1
@@ -1322,18 +1336,95 @@ export class Paginator extends HTMLElement {
     for (let index = this.#index + dir; this.#canGoToIndex(index); index += dir)
       if (this.sections[index]?.linear !== 'no') return index
   }
+  async #animatePageTurn(dir, navigate) {
+    const sheet = this.#pageTurnShade
+    const next = dir > 0
+    const coverOrigin = next ? 'right center' : 'left center'
+    const revealOrigin = next ? 'left center' : 'right center'
+    const edgeShadow = next
+      ? '-24px 0 42px rgba(20, 15, 9, .24)'
+      : '24px 0 42px rgba(20, 15, 9, .24)'
+    const gradientDirection = next ? '100deg' : '260deg'
+    const previousStyles = {
+      opacity: sheet.style.opacity,
+      background: sheet.style.background,
+      transform: sheet.style.transform,
+      transformOrigin: sheet.style.transformOrigin,
+      boxShadow: sheet.style.boxShadow,
+      willChange: sheet.style.willChange,
+    }
+    const animations = []
+
+    sheet.style.opacity = '1'
+    sheet.style.background = `linear-gradient(${gradientDirection},
+      color-mix(in srgb, var(--_background-color) 76%, #17100b) 0%,
+      var(--_background-color) 15%,
+      var(--_background-color) 100%)`
+    sheet.style.boxShadow = edgeShadow
+    sheet.style.willChange = 'transform, opacity'
+
+    try {
+      sheet.style.transformOrigin = coverOrigin
+      const cover = sheet.animate([
+        { transform: 'perspective(1600px) rotateY(0deg) scaleX(.002)', opacity: .2 },
+        { transform: `perspective(1600px) rotateY(${next ? -5 : 5}deg) scaleX(1)`, opacity: 1 },
+      ], {
+        duration: 190,
+        easing: 'cubic-bezier(.4, 0, 1, 1)',
+        fill: 'forwards',
+      })
+      animations.push(cover)
+      await cover.finished
+      sheet.style.transform = 'perspective(1600px) rotateY(0deg) scaleX(1)'
+      cover.cancel()
+
+      await navigate()
+
+      sheet.style.transformOrigin = revealOrigin
+      const reveal = sheet.animate([
+        { transform: 'perspective(1600px) rotateY(0deg) scaleX(1)', opacity: 1 },
+        { transform: `perspective(1600px) rotateY(${next ? 5 : -5}deg) scaleX(.002)`, opacity: .15 },
+      ], {
+        duration: 240,
+        easing: 'cubic-bezier(.16, 1, .3, 1)',
+        fill: 'forwards',
+      })
+      animations.push(reveal)
+      await reveal.finished
+    } finally {
+      for (const animation of animations) animation.cancel()
+      Object.assign(sheet.style, previousStyles)
+    }
+  }
   async #turnPage(dir, distance) {
-    // if (this.#locked) return
+    if (this.#locked) return
     this.#locked = true
     const prev = dir === -1
-    const shouldGo = await (prev ? this.#scrollPrev(distance) : this.#scrollNext(distance))
-    
-    if (shouldGo) await this.#goTo({
-      index: this.#adjacentIndex(dir),
-      anchor: prev ? () => 1 : () => 0,
-    })
-    if (shouldGo || !this.hasAttribute('animated')) await wait(100)
-    this.#locked = false
+    if ((prev && this.atStart) || (!prev && this.atEnd)) {
+      this.#locked = false
+      return
+    }
+    const simulated = !this.scrolled
+      && this.getAttribute('page-turn-style') === 'simulation'
+      && !matchMedia('(prefers-reduced-motion: reduce)').matches
+
+    const navigate = async () => {
+      const shouldGo = await (prev
+        ? this.#scrollPrev(distance, !simulated)
+        : this.#scrollNext(distance, !simulated))
+      if (shouldGo) await this.#goTo({
+        index: this.#adjacentIndex(dir),
+        anchor: prev ? () => 1 : () => 0,
+      })
+      if (shouldGo || (!simulated && !this.hasAttribute('animated'))) await wait(100)
+    }
+
+    try {
+      if (simulated) await this.#animatePageTurn(dir, navigate)
+      else await navigate()
+    } finally {
+      this.#locked = false
+    }
   }
   prev(distance) {
     return this.#turnPage(-1, distance)

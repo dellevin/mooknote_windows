@@ -867,7 +867,13 @@ const getCSS = ({ fontSize,
 
   const fontFamily = fontName === 'book' ? '' :
     fontName === 'system' ? 'font-family: system-ui !important;' :
-      `font-family: ${fontName} !important;`
+      `font-family: "${fontName}", system-ui !important;`
+  const fontFace = fontName === 'book' || fontName === 'system' || !fontPath ? '' : `
+    @font-face {
+      font-family: "${fontName}";
+      src: url('${fontPath}');
+      font-display: swap;
+    }`
 
   const writingModeCSS = writingMode === 'auto' ? '' : `writing-mode: ${writingMode} !important;`
 
@@ -879,11 +885,7 @@ const getCSS = ({ fontSize,
   // Some CSS selectors are inspired by https://github.com/readest/foliate-js
   return `
     @namespace epub "http://www.idpf.org/2007/ops";
-    @font-face {
-      font-family: ${fontName};
-      src: url('${fontPath}');
-      font-display: swap;
-    }
+    ${fontFace}
 
     html {
         ${writingModeCSS}
@@ -1883,6 +1885,10 @@ const setStyle = (oldStyle) => {
   }
 
   switch (style.pageTurnStyle) {
+    case 'simulation':
+      turn.scroll = false
+      turn.animated = false
+      break
     case 'slide':
       turn.scroll = false
       turn.animated = true
@@ -1898,6 +1904,7 @@ const setStyle = (oldStyle) => {
   }
 
   reader.view.renderer.setAttribute('flow', turn.scroll ? 'scrolled' : 'paginated')
+  reader.view.renderer.setAttribute('page-turn-style', style.pageTurnStyle)
   reader.view.renderer.setAttribute('top-margin', `${style.topMargin}px`)
   reader.view.renderer.setAttribute('bottom-margin', `${style.bottomMargin}px`)
   reader.view.renderer.setAttribute('gap', `${style.sideMargin}%`)

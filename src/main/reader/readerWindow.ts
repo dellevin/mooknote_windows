@@ -5,6 +5,7 @@ import { getBookFilePath } from './importer'
 import { getProgress } from './library'
 import { prefs } from '../prefs'
 import { readerWindowIcon } from './appIcon'
+import { listReaderFonts } from './fonts'
 
 let readerWin: BrowserWindow | null = null
 
@@ -107,7 +108,10 @@ export interface ReaderStyle {
   sideMargin: number
   topMargin: number
   bottomMargin: number
-  pageTurnStyle: 'slide' | 'scroll' | 'noAnimation'
+  pageTurnStyle: 'simulation' | 'slide' | 'scroll' | 'noAnimation'
+  fontId: string
+  fontName: string
+  fontPath: string
   fontColor: string
   backgroundColor: string
   maxColumnCount: number
@@ -120,7 +124,10 @@ export const DEFAULT_STYLE: ReaderStyle = {
   sideMargin: 7,
   topMargin: 44,
   bottomMargin: 44,
-  pageTurnStyle: 'slide',
+  pageTurnStyle: 'simulation',
+  fontId: '',
+  fontName: 'system',
+  fontPath: '',
   fontColor: '#26231d',
   backgroundColor: '#f5f1e8',
   maxColumnCount: 1,
@@ -136,7 +143,14 @@ export async function buildBookUrl(bookId: string): Promise<string | null> {
   const port = await startReaderServer()
   const bookUrl = registerBookFile(filePath)
   const saved = prefs.get<Partial<ReaderStyle>>('readerStyle', {})
-  const s = { ...DEFAULT_STYLE, ...saved }
+  let s = { ...DEFAULT_STYLE, ...saved }
+  const font = s.fontId
+    ? listReaderFonts(port).find((item) => item.id === s.fontId)
+    : undefined
+  if (s.fontId && !font) {
+    s = { ...s, fontId: '', fontName: 'system', fontPath: '' }
+    prefs.set('readerStyle', { ...saved, fontId: '', fontName: 'system', fontPath: '' })
+  }
 
   const params = new URLSearchParams({
     bookId: JSON.stringify(bookId),
@@ -145,8 +159,9 @@ export async function buildBookUrl(bookId: string): Promise<string | null> {
     initialCfi: JSON.stringify(progress?.cfi ?? ''),
     style: JSON.stringify({
       fontSize: s.fontSize,
-      fontName: 'system',
-      fontPath: '',
+      fontId: font?.id ?? '',
+      fontName: font?.family ?? 'system',
+      fontPath: font?.url ?? '',
       fontWeight: s.fontWeight,
       letterSpacing: 0,
       spacing: s.spacing,

@@ -3,7 +3,7 @@
 // 统一切到该协议由主进程按各源代理配置转发；空地址返回空串。
 export function remoteImg(
   url: string | null | undefined,
-  source: 'tmdb' | 'bgm' | 'vip'
+  source: 'tmdb' | 'bgm' | 'vip' | 'douban'
 ): string {
   if (!url) return ''
   return `mookremote://${source}/?u=${encodeURIComponent(url)}`

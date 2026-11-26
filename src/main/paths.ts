@@ -9,6 +9,7 @@ let dataRoot = ''
 export function initPaths(): string {
   dataRoot = app.getPath('userData')
   fs.mkdirSync(imagesRoot(), { recursive: true })
+  fs.mkdirSync(readerFontsDir(), { recursive: true })
   return dataRoot
 }
 
@@ -37,4 +38,8 @@ export function readerLibraryDir(): string {
 
 export function readerCoversDir(): string {
   return path.join(dataRoot, 'reader-covers')
+}
+
+export function readerFontsDir(): string {
+  return path.join(dataRoot, 'reader-fonts')
 }
