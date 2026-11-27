@@ -1,5 +1,32 @@
 // 与 Flutter data_models.dart 对齐的领域模型（camelCase），DAO 负责与 snake_case 行互转。
 
+export interface LanPeerInfo {
+  id: string
+  name: string
+  platform: string
+  address: string
+  port: number
+  signature: string
+  lastSeen: number
+  paired: boolean
+  conflict: boolean
+}
+
+export interface LanSyncStatus {
+  enabled: boolean
+  running: boolean
+  busy: boolean
+  deviceName: string
+  error: string
+  peers: LanPeerInfo[]
+}
+
+export interface LanSyncOutcome {
+  success: boolean
+  action: 'none' | 'uploaded' | 'downloaded' | 'conflict'
+  message: string
+}
+
 export type MovieStatus = 'want_to_watch' | 'watching' | 'watched' | 'abandoned'
 
 export interface Movie {

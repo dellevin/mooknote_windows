@@ -67,7 +67,9 @@ import type {
   ReaderBook,
   ReaderFont,
   ReaderAnnotation,
-  ReaderCategory
+  ReaderCategory,
+  LanSyncStatus,
+  LanSyncOutcome
 } from '../shared/types'
 
 interface MediaQuery {
@@ -497,6 +499,31 @@ const api = {
     export: (): Promise<{ path: string; imageCount: number } | null> =>
       ipcRenderer.invoke('backup:export'),
     import: (): Promise<RestoreOutcome | null> => ipcRenderer.invoke('backup:import')
+  },
+  lanSync: {
+    status: (): Promise<LanSyncStatus> => ipcRenderer.invoke('lan-sync:status'),
+    setEnabled: (enabled: boolean): Promise<LanSyncStatus> =>
+      ipcRenderer.invoke('lan-sync:set-enabled', enabled),
+    pair: (peerId: string): Promise<{ success: boolean; message: string }> =>
+      ipcRenderer.invoke('lan-sync:pair', peerId),
+    forget: (peerId: string): Promise<LanSyncStatus> =>
+      ipcRenderer.invoke('lan-sync:forget', peerId),
+    sync: (peerId: string): Promise<LanSyncOutcome> =>
+      ipcRenderer.invoke('lan-sync:sync', peerId),
+    useLocal: (peerId: string): Promise<LanSyncOutcome> =>
+      ipcRenderer.invoke('lan-sync:use-local', peerId),
+    usePeer: (peerId: string): Promise<LanSyncOutcome> =>
+      ipcRenderer.invoke('lan-sync:use-peer', peerId),
+    onStatus: (cb: (status: LanSyncStatus) => void): (() => void) => {
+      const listener = (_e: unknown, status: LanSyncStatus): void => cb(status)
+      ipcRenderer.on('lan-sync:status', listener)
+      return () => ipcRenderer.removeListener('lan-sync:status', listener)
+    },
+    onDataChanged: (cb: () => void): (() => void) => {
+      const listener = (): void => cb()
+      ipcRenderer.on('lan-sync:data-changed', listener)
+      return () => ipcRenderer.removeListener('lan-sync:data-changed', listener)
+    }
   },
   webdav: {
     getConfig: (): Promise<WebDavConfig | null> => ipcRenderer.invoke('webdav:get-config'),

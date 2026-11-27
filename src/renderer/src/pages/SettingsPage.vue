@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, onMounted, ref } from 'vue'
+import { computed, h, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   NButton,
@@ -19,7 +19,7 @@ import {
   useDialog
 } from 'naive-ui'
 import type { SelectOption } from 'naive-ui'
-import type { WebDavConfig } from '@shared/types'
+import type { WebDavConfig, LanPeerInfo, LanSyncStatus } from '@shared/types'
 import {
   FONT_OPTIONS,
   applyFont,
@@ -48,6 +48,7 @@ interface AppInfo {
 const MENU = [
   { id: 'appearance', label: '软件外观' },
   { id: 'search', label: '在线搜索' },
+  { id: 'lan', label: '局域网同步' },
   { id: 'backup', label: '本地备份' },
   { id: 'webdav', label: 'WebDAV 备份' },
   { id: 'excel', label: '导出 Excel' },
@@ -60,6 +61,56 @@ const message = useMessage()
 const dialog = useDialog()
 const router = useRouter()
 const exporting = ref<string | null>(null)
+const lanStatus = ref<LanSyncStatus>({
+  enabled: false,
+  running: false,
+  busy: false,
+  deviceName: '',
+  error: '',
+  peers: []
+})
+let stopLanStatus: (() => void) | null = null
+let stopLanData: (() => void) | null = null
+
+async function toggleLanSync(enabled: boolean): Promise<void> {
+  lanStatus.value = await window.mook.lanSync.setEnabled(enabled)
+  if (enabled && !lanStatus.value.running) message.error('同步服务启动失败，请检查 Windows 防火墙')
+}
+
+async function pairLanPeer(peer: LanPeerInfo): Promise<void> {
+  const result = await window.mook.lanSync.pair(peer.id)
+  result.success ? message.success(result.message) : message.error(result.message)
+  if (result.success) await syncLanPeer(peer)
+}
+
+async function syncLanPeer(peer: LanPeerInfo): Promise<void> {
+  const result = await window.mook.lanSync.sync(peer.id)
+  if (result.action === 'conflict') message.warning(result.message)
+  else result.success ? message.success(result.message) : message.error(result.message)
+}
+
+function resolveLanConflict(peer: LanPeerInfo, useLocal: boolean): void {
+  dialog.warning({
+    title: useLocal ? '使用本机数据' : '使用对方数据',
+    content: useLocal
+      ? `将使用本机数据覆盖 ${peer.name}，对方设备当前数据将被替换。`
+      : `将使用 ${peer.name} 的数据覆盖本机，本机当前数据将被替换。`,
+    positiveText: '确认覆盖',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      const result = useLocal
+        ? await window.mook.lanSync.useLocal(peer.id)
+        : await window.mook.lanSync.usePeer(peer.id)
+      result.success ? message.success(result.message) : message.error(result.message)
+    }
+  })
+}
+
+async function forgetLanPeer(peer: LanPeerInfo): Promise<void> {
+  lanStatus.value = await window.mook.lanSync.forget(peer.id)
+  message.success(`${peer.name} 已退出同步`)
+}
+
 // 每次进入设置默认回到顶部、高亮第一个 tab，不记忆上次选择
 const activeMenu = ref(MENU[0].id)
 // 悬浮球页内部的左侧子菜单，默认进入 OCR
@@ -1140,6 +1191,14 @@ async function onFontPick(v: string): Promise<void> {
 
 onMounted(async () => {
   preloadFontFaces()
+  lanStatus.value = await window.mook.lanSync.status()
+  stopLanStatus = window.mook.lanSync.onStatus((status) => {
+    lanStatus.value = status
+  })
+  stopLanData = window.mook.lanSync.onDataChanged(() => {
+    // 实际窗口重载由主进程在数据真正变化时统一执行，这里仅提示，避免重复 reload
+    message.success('已接收局域网同步数据')
+  })
   info.value = await window.mook.appInfo()
   closeAction.value = await window.mook.prefs.get<'ask' | 'tray' | 'quit'>('closeAction', 'ask')
   uiFont.value = await window.mook.prefs.get<string>('uiFont', 'system')
@@ -1174,6 +1233,11 @@ onMounted(async () => {
     (await window.mook.prefs.get<boolean>('ocrMenuEnabled', true)) !== false
   shotEnabled.value = (await window.mook.prefs.get<boolean>('shotEnabled', true)) !== false
   colorEnabled.value = (await window.mook.prefs.get<boolean>('colorEnabled', true)) !== false
+})
+
+onUnmounted(() => {
+  stopLanStatus?.()
+  stopLanData?.()
 })
 </script>
 
@@ -1554,6 +1618,57 @@ onMounted(async () => {
                   <NButton size="small"  @click="openTokenDoc">获取 Token</NButton>
                 </NSpace>
               </template>
+            </div>
+          </div>
+        </NCard>
+      </div>
+
+      <div id="set-lan" class="panel">
+        <NCard title="局域网同步" size="small" class="card">
+          <template #header-extra>
+            <NSwitch :value="lanStatus.enabled" @update:value="toggleLanSync" />
+          </template>
+          <p class="hint">
+            这不是备份功能。同一局域网内可加入多台设备，应用运行时会自动互通数据，数据不会上传到互联网。
+          </p>
+
+          <div v-if="lanStatus.enabled" class="lan-local">
+            <div>
+              <strong>{{ lanStatus.deviceName }}</strong>
+              <span>Windows · 本机</span>
+            </div>
+            <span>多设备同步已开启</span>
+          </div>
+
+          <div v-if="lanStatus.enabled && !lanStatus.running" class="lan-error">
+            同步服务启动失败，请检查 Windows 防火墙。{{ lanStatus.error }}
+          </div>
+          <div v-else-if="lanStatus.enabled && !lanStatus.peers.length" class="lan-empty">
+            暂未发现其他设备，请在 Android 设备上打开“云备份 → 局域网同步”。
+          </div>
+
+          <div v-if="lanStatus.enabled" class="lan-peers">
+            <div v-for="peer in lanStatus.peers" :key="peer.id" class="lan-peer">
+              <div class="lan-peer-main">
+                <div>
+                  <strong>{{ peer.name }}</strong>
+                  <span>{{ peer.platform.toLowerCase().includes('windows') ? 'Windows' : 'Android' }} · {{ peer.paired ? '同步中' : '未加入' }}</span>
+                </div>
+                <NSpace :size="8">
+                  <NButton v-if="!peer.paired" size="small" @click="pairLanPeer(peer)">加入同步</NButton>
+                  <template v-else>
+                    <NButton size="small" :loading="lanStatus.busy" @click="syncLanPeer(peer)">立即同步</NButton>
+                    <NButton size="small" quaternary @click="forgetLanPeer(peer)">退出同步</NButton>
+                  </template>
+                </NSpace>
+              </div>
+              <div v-if="peer.conflict" class="lan-conflict">
+                <p>两台设备的数据都发生了变化，请选择要保留哪台设备的数据。</p>
+                <NSpace :size="8">
+                  <NButton size="small" @click="resolveLanConflict(peer, true)">使用本机数据</NButton>
+                  <NButton size="small" type="primary" @click="resolveLanConflict(peer, false)">使用对方数据</NButton>
+                </NSpace>
+              </div>
             </div>
           </div>
         </NCard>
@@ -2857,4 +2972,30 @@ onMounted(async () => {
   padding-left: 12px;
   color: #7a808a;
 }
+
+.lan-local,
+.lan-peer-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.lan-local {
+  padding: 13px 14px;
+  margin-top: 14px;
+  border: 1px solid var(--fluent-stroke);
+  border-radius: 12px;
+  background: var(--app-bg);
+}
+.lan-local strong,
+.lan-peer strong { display: block; font-size: 13.5px; color: var(--text-strong); }
+.lan-local span,
+.lan-peer span { display: block; margin-top: 2px; font-size: 11.5px; color: var(--text-dim); }
+.lan-peers { display: grid; gap: 8px; margin-top: 10px; }
+.lan-peer { padding: 13px 14px; border: 1px solid var(--fluent-stroke); border-radius: 12px; }
+.lan-empty,
+.lan-error { margin-top: 12px; padding: 18px; border-radius: 10px; text-align: center; font-size: 12px; color: var(--text-dim); background: var(--app-bg); }
+.lan-error { color: #b42318; background: #fff2f0; }
+.lan-conflict { margin-top: 12px; padding: 12px; border-radius: 10px; background: #fff6ed; }
+.lan-conflict p { margin: 0 0 10px; font-size: 12px; color: #9a3412; }
 </style>

@@ -73,7 +73,9 @@ import type {
   ReaderBook,
   ReaderFont,
   ReaderCategory,
-  ReaderAnnotation
+  ReaderAnnotation,
+  LanSyncStatus,
+  LanSyncOutcome
 } from '@shared/types'
 
 interface MediaQuery {
@@ -404,6 +406,17 @@ interface MookApi {
   backup: {
     export: () => Promise<{ path: string; imageCount: number } | null>
     import: () => Promise<RestoreOutcome | null>
+  }
+  lanSync: {
+    status: () => Promise<LanSyncStatus>
+    setEnabled: (enabled: boolean) => Promise<LanSyncStatus>
+    pair: (peerId: string) => Promise<{ success: boolean; message: string }>
+    forget: (peerId: string) => Promise<LanSyncStatus>
+    sync: (peerId: string) => Promise<LanSyncOutcome>
+    useLocal: (peerId: string) => Promise<LanSyncOutcome>
+    usePeer: (peerId: string) => Promise<LanSyncOutcome>
+    onStatus: (cb: (status: LanSyncStatus) => void) => () => void
+    onDataChanged: (cb: () => void) => () => void
   }
   webdav: {
     getConfig: () => Promise<WebDavConfig | null>

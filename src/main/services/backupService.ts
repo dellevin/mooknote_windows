@@ -5,6 +5,7 @@ import AdmZip from 'adm-zip'
 import { getDb } from '../db'
 import { imagesRoot } from '../paths'
 import { prefs } from '../prefs'
+import { specOf, groupSpecOf } from './sync/incEntities'
 
 // 与 Flutter BackupService v2 备份完全一致的表集合（顺序即恢复插入顺序）
 const BACKUP_TABLES = [
@@ -121,6 +122,20 @@ function collectImagePaths(rowsByTable: Record<string, any[]>): Set<string> {
   return out
 }
 
+function existingImagePaths(root: string): Map<string, string> {
+  const result = new Map<string, string>()
+  const visit = (dir: string): void => {
+    if (!fs.existsSync(dir)) return
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) visit(full)
+      else if (entry.isFile()) result.set(path.relative(root, full).replaceAll('\\', '/'), full)
+    }
+  }
+  visit(root)
+  return result
+}
+
 function parseStringList(raw: unknown): string[] {
   if (typeof raw !== 'string' || !raw) return []
   try {
@@ -154,12 +169,35 @@ function collectRows(): Record<string, any[]> {
 }
 
 /**
+ * 局域网图片清单：直接扫描 images 目录，返回 相对路径 → 文件大小。
+ * 仅用于对端判断缺失/变化图片，避免为取图片路径而扫描全部业务表。
+ */
+export function imageInventory(): Record<string, number> {
+  const result: Record<string, number> = {}
+  for (const [rel, abs] of existingImagePaths(imagesRoot())) {
+    try {
+      result[rel] = fs.statSync(abs).size
+    } catch {
+      // 单个文件统计失败不阻断整体清单
+    }
+  }
+  return result
+}
+
+/**
  * 构建单 zip 备份到临时文件，返回 { zipPath, imageCount }。
  * zip 结构：data.json（DEFLATE）+ images/<相对路径>（STORE），与 Flutter 完全一致。
  */
-export function buildBackupZip(): { zipPath: string; imageCount: number } {
+export function buildBackupZip(peerImages?: Record<string, number>): { zipPath: string; imageCount: number } {
   const rows = collectRows()
-  const imagePaths = [...collectImagePaths(rows)]
+  const imagePaths = [...collectImagePaths(rows)].filter((imagePath) => {
+    if (!peerImages) return true
+    try {
+      return peerImages[toRelativeImagePath(imagePath)] !== fs.statSync(imagePath).size
+    } catch {
+      return false
+    }
+  })
 
   const data = {
     version: 2,
@@ -283,7 +321,7 @@ export function restoreFromZip(zipPath: string): RestoreResult {
   // 图片解压到暂存目录，登记 相对路径 → 正式绝对路径
   const stagingDir = path.join(os.tmpdir(), `mooknote_restore_${Date.now()}`)
   const imgRoot = imagesRoot()
-  const pathMap = new Map<string, string>()
+  const pathMap = existingImagePaths(imgRoot)
   let imageCount = 0
   try {
     for (const entry of zip.getEntries()) {
@@ -392,6 +430,173 @@ function tableExists(db: ReturnType<typeof getDb>, table: string): boolean {
     .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
     .get(table)
   return !!row
+}
+
+/** LWW：只有远端时间戳严格更新时才覆盖；相同时间戳是同一版本，跳过重复写入 */
+export function remoteRowWins(localTs: string | null | undefined, remoteTs: string | null | undefined): boolean {
+  if (!remoteTs) return false
+  if (!localTs) return true
+  const lt = Date.parse(localTs)
+  const rt = Date.parse(remoteTs)
+  if (Number.isNaN(lt)) return true
+  if (Number.isNaN(rt)) return false
+  return rt > lt
+}
+
+function tsColumnFor(table: string): string | null {
+  return specOf(table)?.tsColumn ?? groupSpecOf(table)?.tsColumn ?? null
+}
+
+/**
+ * 局域网 LWW 合并恢复：不清空本地表，按行级时间戳自动合并。
+ * - 本地缺失的行直接插入（不同记录各自变化都会保留）
+ * - 同 ID 行按 updated_at 比较，只有远端较新才覆盖；无时间戳的关联表只补不覆盖
+ * - 软删除行（is_deleted=1）作为普通行参与比较，删除由此传播
+ * - 不覆盖昵称/头像等本机用户偏好
+ */
+export function restoreMergeFromZip(zipPath: string): RestoreResult {
+  let zip: AdmZip
+  try {
+    zip = new AdmZip(zipPath)
+  } catch (e) {
+    return { success: false, error: `无法打开备份文件：${String(e)}`, imageCount: 0, imageFailures: 0 }
+  }
+
+  const dataEntry = zip.getEntry('data.json')
+  if (!dataEntry) {
+    return { success: false, error: '备份文件中没有找到数据文件', imageCount: 0, imageFailures: 0 }
+  }
+  let backup: any
+  try {
+    backup = JSON.parse(dataEntry.getData().toString('utf-8'))
+  } catch (e) {
+    return { success: false, error: `数据文件解析失败：${String(e)}`, imageCount: 0, imageFailures: 0 }
+  }
+  const data: Record<string, any[]> = backup?.data
+  if (!data || typeof data !== 'object') {
+    return { success: false, error: '无效的备份文件格式', imageCount: 0, imageFailures: 0 }
+  }
+
+  const stagingDir = path.join(os.tmpdir(), `mooknote_merge_${Date.now()}`)
+  const imgRoot = imagesRoot()
+  const pathMap = existingImagePaths(imgRoot)
+  let imageCount = 0
+  try {
+    for (const entry of zip.getEntries()) {
+      if (entry.isDirectory || !entry.entryName.startsWith('images/')) continue
+      let rel = entry.entryName.slice('images/'.length).replace(/^[/\\]+/, '')
+      if (!rel) continue
+      const segs = rel.split(/[/\\]/)
+      if (segs.includes('..') || rel.includes(':')) continue
+      rel = rel.split('\\').join('/')
+      const staged = path.join(stagingDir, 'images', ...segs)
+      fs.mkdirSync(path.dirname(staged), { recursive: true })
+      fs.writeFileSync(staged, entry.getData())
+      pathMap.set(rel, path.join(imgRoot, ...segs))
+      imageCount++
+    }
+  } catch (e) {
+    fs.rmSync(stagingDir, { recursive: true, force: true })
+    return { success: false, error: `图片解压失败：${String(e)}`, imageCount, imageFailures: 0 }
+  }
+
+  const db = getDb()
+  let merged = 0
+  db.pragma('foreign_keys = OFF')
+  try {
+    const tx = db.transaction(() => {
+      for (const [table, rows] of Object.entries(data)) {
+        if (!tableExists(db, table) || !Array.isArray(rows) || !rows.length) continue
+        const cols = tableColumns(table)
+        if (!cols.has('id')) continue
+        const tsColumn = tsColumnFor(table)
+        const singleCol = SINGLE_IMAGE_COLS.find(([t]) => t === table)?.[1]
+        const jsonCol =
+          table === 'custom_module_items' ? null : JSON_IMAGE_COLS.find(([t]) => t === table)?.[1]
+        const isCustomItems = table === 'custom_module_items'
+
+        // 一次性读出本地 id → 时间戳，避免对每个远端行都执行一次 SELECT（大数据量下的主要耗时）
+        const localTs = new Map<string, unknown>()
+        if (tsColumn) {
+          const localRows = db
+            .prepare(`SELECT id, ${tsColumn} AS ts FROM ${table}`)
+            .all() as { id: string; ts: unknown }[]
+          for (const r of localRows) localTs.set(String(r.id), r.ts)
+        } else {
+          const localRows = db.prepare(`SELECT id FROM ${table}`).all() as { id: string }[]
+          for (const r of localRows) localTs.set(String(r.id), true)
+        }
+
+        // 列集合（经表结构过滤后）在同表内通常一致，按列签名缓存预编译语句，避免每行重新 prepare
+        const stmtCache = new Map<string, { stmt: import('better-sqlite3').Statement; columns: string[] }>()
+        const stmtFor = (columns: string[]) => {
+          const signature = columns.join('|')
+          let cached = stmtCache.get(signature)
+          if (!cached) {
+            const quoted = columns.map((c) => `"${c}"`).join(', ')
+            const placeholders = columns.map(() => '?').join(', ')
+            // 不同列集合需要独立语句，bind 占位符数量不同
+            const prepared = db
+              .prepare(
+                `INSERT ${table === 'tags' ? 'OR IGNORE' : 'OR REPLACE'} INTO ${table} (${quoted}) VALUES (${placeholders})`
+              )
+            cached = { stmt: prepared, columns }
+            stmtCache.set(signature, cached)
+          }
+          return cached
+        }
+
+        for (const raw of rows) {
+          const row: Record<string, any> = {}
+          for (const [k, v] of Object.entries(raw)) {
+            if (cols.has(k)) row[k] = v === true ? 1 : v === false ? 0 : v
+          }
+          if (singleCol) remapSingle(row, singleCol, pathMap)
+          if (jsonCol) remapJsonList(row, jsonCol, pathMap)
+          if (isCustomItems) {
+            remapSingle(row, 'cover_path', pathMap)
+            remapDataJson(row, pathMap)
+          }
+          const id = row['id']
+          if (!id) continue
+          const keys = Object.keys(row)
+          if (!keys.length) continue
+
+          const existingTs = localTs.get(String(id))
+          const isNew = existingTs === undefined
+          if (!isNew && tsColumn && !remoteRowWins(existingTs as string, row[tsColumn] as string)) {
+            continue // 本地更新或相同，保留本地
+          }
+          if (!isNew && !tsColumn) continue // 无时间戳关联表：只补不覆盖
+
+          const prepared = stmtFor(keys)
+          prepared.stmt.run(...prepared.columns.map((k) => row[k]))
+          merged++
+        }
+      }
+    })
+    tx()
+  } catch (e) {
+    db.pragma('foreign_keys = ON')
+    fs.rmSync(stagingDir, { recursive: true, force: true })
+    return { success: false, error: `数据库合并失败：${String(e)}`, imageCount, imageFailures: 0 }
+  }
+  db.pragma('foreign_keys = ON')
+
+  let imageFailures = 0
+  for (const [rel, target] of pathMap) {
+    const staged = path.join(stagingDir, 'images', ...rel.split('/'))
+    if (!fs.existsSync(staged)) continue
+    try {
+      fs.mkdirSync(path.dirname(target), { recursive: true })
+      fs.copyFileSync(staged, target)
+    } catch {
+      imageFailures++
+    }
+  }
+  fs.rmSync(stagingDir, { recursive: true, force: true })
+
+  return { success: true, stats: { 合并记录: merged, 图片: imageCount }, imageCount, imageFailures }
 }
 
 function buildStats(data: Record<string, any[]>): BackupStats {

@@ -31,6 +31,7 @@ import { registerSearchIpc } from './ipc/search'
 import { registerBackupIpc } from './ipc/backup'
 import { registerTagIpc } from './ipc/tag'
 import { registerIncSyncIpc } from './ipc/incSync'
+import { registerLanSyncIpc } from './ipc/lanSync'
 import { registerOcrIpc } from './ipc/ocr'
 import { registerScreenshotIpc } from './ipc/screenshot'
 import { registerColorPickerIpc } from './ipc/colorPicker'
@@ -38,6 +39,7 @@ import { createBallWindow, registerFloatIpc } from './floatBall'
 import { registerReaderIpc } from './reader/ipcReader'
 import { openReaderDatabase } from './reader/db'
 import { downloadRemoteImage } from './services/onlineSearch'
+import { lanSyncService } from './services/lanSyncService'
 
 // 本地图片：mookimg:///<绝对路径>
 // 不能注册为 standard：standard 协议会按 host:port 解析，吞掉 Windows 盘符冒号
@@ -286,6 +288,8 @@ app.whenReady().then(() => {
   registerBackupIpc()
   registerTagIpc()
   registerIncSyncIpc()
+  registerLanSyncIpc()
+  void lanSyncService.initialize()
   registerOcrIpc()
   registerScreenshotIpc()
   registerColorPickerIpc()
