@@ -29,9 +29,11 @@ export class IncRemote {
 
   /** 确保 inc2/、blobs/、delta/ 存在（201 创建 / 405 已存在均可用） */
   async ensureDirs(): Promise<void> {
-    for (const url of [this.base, `${this.base}/blobs`, `${this.base}/delta`]) {
-      await sendAuthed(this.cfg, 'MKCOL', url)
-    }
+    await sendAuthed(this.cfg, 'MKCOL', this.base)
+    await Promise.all([
+      sendAuthed(this.cfg, 'MKCOL', `${this.base}/blobs`),
+      sendAuthed(this.cfg, 'MKCOL', `${this.base}/delta`)
+    ])
   }
 
   private async ensureBlobDir(): Promise<void> {

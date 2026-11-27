@@ -4,6 +4,7 @@ import os from 'node:os'
 import { Readable } from 'node:stream'
 import { prefs } from '../prefs'
 import { buildBackupZip, restoreFromShardDir, restoreFromZip, type RestoreResult } from './backupService'
+import { mapConcurrent } from './sync/concurrency'
 import {
   TIMEOUT_MS,
   getConfig,
@@ -134,6 +135,10 @@ export async function uploadBackup(onProgress?: ProgressCb): Promise<SyncOutcome
     const name = `${BACKUP_PREFIX}${Date.now()}.zip`
     const target = `${dirUrl(cfg)}/${name}`
 
+    // 上传大流前先探测认证；Digest 服务端可直接让 PUT 首包携带正确凭据，
+    // 避免流已消费后再因 401 重传整个备份。
+    await sendAuthed(cfg, 'HEAD', target)
+
     // 流式 PUT：边读边发并上报已发送字节，大备份也能显示上传进度
     const nodeStream = fs.createReadStream(zipPath, { highWaterMark: 256 * 1024 })
     let sent = 0
@@ -261,12 +266,16 @@ async function downloadShardDir(
   ) {
     return fail()
   }
-  let offset = 0
-  for (const s of shards) {
+  let received = 0
+  const ok = await mapConcurrent(shards, 4, async (s) => {
     const dest = path.join(local, s)
-    if (!(await downloadToFile(cfg, `${base}/${s}`, dest, onProgress, offset))) return fail()
-    offset += fs.statSync(dest).size
-  }
+    const complete = await downloadToFile(cfg, `${base}/${s}`, dest)
+    if (!complete) return false
+    received += fs.statSync(dest).size
+    onProgress?.(received, 0)
+    return true
+  })
+  if (ok.some((complete) => !complete)) return fail()
   return local
 }
 

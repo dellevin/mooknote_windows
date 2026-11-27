@@ -16,6 +16,7 @@ import {
 import { IncRowCodec, isImagePath, toLogical } from './incRowCodec'
 import { IncRemote, sha256Hex } from './incRemote'
 import { buildManifestFromLocal } from './incManifestBuilder'
+import { mapConcurrent } from './concurrency'
 import {
   type ChunkIndex,
   type DeltaOp,
@@ -105,6 +106,7 @@ function result(partial: Partial<IncSyncResult> & { success: boolean; message: s
   }
 }
 
+const BLOB_CONCURRENCY = 4
 let syncing = false
 
 export async function incUpload(onProgress?: ProgressCb): Promise<IncSyncResult> {
@@ -192,6 +194,7 @@ async function run(opts: { push: boolean; onProgress?: ProgressCb }): Promise<In
   syncing = true
 
   const counters = new Counters()
+  const syncStartedAt = Date.now()
   const syncStart = new Date().toISOString()
   const codec = new IncRowCodec(imagesRoot())
 
@@ -259,9 +262,13 @@ async function run(opts: { push: boolean; onProgress?: ProgressCb }): Promise<In
         emit(onProgress, counters, 'pull-chunk', '正在下载云端快照…')
         const seen = getSeenChunks()
         for (const spec of ENTITIES) {
-          for (const chunk of manifest.chunks[spec.table] ?? []) {
-            if (seen.has(chunk.h)) continue
-            const bytes = await remote.getBlob(chunk.h)
+          const chunks = (manifest.chunks[spec.table] ?? []).filter((chunk) => !seen.has(chunk.h))
+          const payloads = await mapConcurrent(chunks, BLOB_CONCURRENCY, (chunk) =>
+            remote.getBlob(chunk.h)
+          )
+          for (let i = 0; i < chunks.length; i++) {
+            const chunk = chunks[i]
+            const bytes = payloads[i]
             if (!bytes) {
               manifestApplied = false
               continue
@@ -321,8 +328,12 @@ async function run(opts: { push: boolean; onProgress?: ProgressCb }): Promise<In
         const pending = names.filter((n) => !appliedDeltas.has(n) && !folded.has(n))
         if (pending.length) emit(onProgress, counters, 'pull-delta', `正在下载 ${pending.length} 个增量…`)
 
-        for (const name of pending) {
-          const delta = await remote.getDelta(name)
+        const deltas = await mapConcurrent(pending, BLOB_CONCURRENCY, (name) =>
+          remote.getDelta(name)
+        )
+        for (let i = 0; i < pending.length; i++) {
+          const name = pending[i]
+          const delta = deltas[i]
           if (!delta) {
             allDeltasClean = false
             continue
@@ -411,6 +422,7 @@ async function run(opts: { push: boolean; onProgress?: ProgressCb }): Promise<In
   } catch (e) {
     return result({ success: false, message: `同步失败: ${String(e)}` })
   } finally {
+    console.info(`[Inc2] 同步总耗时 ${Date.now() - syncStartedAt}ms`)
     syncing = false
   }
 }
@@ -510,7 +522,7 @@ async function mergeUpsert(
 
   const logical = new Set(codec.referencedLogical(localized, spec))
   if (groups) collectGroupImageLogical(groups, logical)
-  for (const l of logical) await downloadImage(ctx, l)
+  await mapConcurrent([...logical], BLOB_CONCURRENCY, (item) => downloadImage(ctx, item))
 }
 
 async function mergeGroupsOnly(
@@ -538,7 +550,7 @@ async function mergeGroupsOnly(
   const ctx: MergeCtx = { counters, localWins, codec, remote, imageMap, onProgress }
   const logical = new Set<string>()
   collectGroupImageLogical(groups, logical)
-  for (const l of logical) await downloadImage(ctx, l)
+  await mapConcurrent([...logical], BLOB_CONCURRENCY, (item) => downloadImage(ctx, item))
 }
 
 function collectGroupImageLogical(groups: GroupMap, out: Set<string>): void {
@@ -759,14 +771,10 @@ async function pushChanges(
   const newImageMap: Record<string, string> = {}
   const pushCtx: MergeCtx = { counters, localWins, codec, remote, imageMap: {}, onProgress }
 
-  // 图片上传是异步的，必须在写 delta 前全部 await 完成——
-  // 否则首批 delta 序列化时 img 映射还是空，对端只收到行数据、下载不到图片
-  const imageJobs: Promise<void>[] = []
+  // 图片先去重收集，再通过有上限的并发池上传；避免大量图片一次性占满连接和内存。
   const imageQueued = new Set<string>()
   const enqueueImage = (logical: string): void => {
-    if (imageQueued.has(logical)) return
     imageQueued.add(logical)
-    imageJobs.push(pushImage(pushCtx, newImageMap, logical))
   }
 
   const loadGroups = (parentId: string, spec: IncEntitySpec): GroupMap => {
@@ -843,14 +851,12 @@ async function pushChanges(
     ops.push({ t: t.entity_type, id: t.entity_id, ts: t.deleted_at, d: 1 })
   }
 
-  if (!ops.length) {
-    // 即使没有行变更，也要等图片任务落账（正常情况下图片都跟随行，这里仅作兜底）
-    await Promise.all(imageJobs)
-    return
-  }
+  if (!ops.length) return
 
-  // 等所有图片上传并写入映射后再序列化 delta
-  await Promise.all(imageJobs)
+  // 图片映射必须在写 delta 前完成，否则对端会拿到行却找不到对应 blob。
+  await mapConcurrent([...imageQueued], BLOB_CONCURRENCY, (logical) =>
+    pushImage(pushCtx, newImageMap, logical)
+  )
 
   // 分批写 delta（UUID 文件名，每批 ≤200，图片映射只随首批携带）
   const BATCH = 200
@@ -933,7 +939,7 @@ async function compact(
   if (!back || back.v !== newVersion) return
 
   clearEmbedded(tombRows)
-  for (const name of deltaNames) await remote.deleteDelta(name)
+  await mapConcurrent(deltaNames, BLOB_CONCURRENCY, (name) => remote.deleteDelta(name))
 
   metaSet(K_MANIFEST_VERSION, String(newVersion))
   const seen = getSeenChunks()
@@ -969,14 +975,22 @@ export async function incRestoreDownload(onProgress?: ProgressCb): Promise<IncSy
     try {
       emit(onProgress, counters, 'pull-chunk', '正在从云端恢复快照…')
       for (const spec of ENTITIES) {
-        for (const chunk of manifest.chunks[spec.table] ?? []) {
-          const bytes = await remote.getBlob(chunk.h)
+        const chunks = manifest.chunks[spec.table] ?? []
+        const payloads = await mapConcurrent(chunks, BLOB_CONCURRENCY, (chunk) =>
+          remote.getBlob(chunk.h)
+        )
+        for (let i = 0; i < chunks.length; i++) {
+          const chunk = chunks[i]
+          const bytes = payloads[i]
           if (!bytes) {
             failedChunks++
             continue
           }
           try {
-            const obj = JSON.parse(bytes.toString('utf-8')) as { rows?: Row[]; g?: Record<string, Row[]> }
+            const obj = JSON.parse(bytes.toString('utf-8')) as {
+              rows?: Row[]
+              g?: Record<string, Row[]>
+            }
             const groupsBucket = bucketGroups(obj.g)
             for (const r of obj.rows ?? []) {
               await mergeUpsert(
@@ -1019,9 +1033,13 @@ export async function incRestoreDownload(onProgress?: ProgressCb): Promise<IncSy
       const folded = new Set(manifest.folded)
       const applied = new Set<string>()
       let failedDeltas = 0
-      for (const name of names) {
-        if (folded.has(name)) continue
-        const delta = await remote.getDelta(name)
+      const pending = names.filter((name) => !folded.has(name))
+      const deltas = await mapConcurrent(pending, BLOB_CONCURRENCY, (name) =>
+        remote.getDelta(name)
+      )
+      for (let i = 0; i < pending.length; i++) {
+        const name = pending[i]
+        const delta = deltas[i]
         if (!delta) {
           failedDeltas++
           continue
@@ -1113,7 +1131,9 @@ export async function incForcePush(onProgress?: ProgressCb): Promise<IncSyncResu
     if (!(await remote.putManifest(built))) return result({ success: false, message: '上传基线失败' })
 
     const names = await remote.listDeltaNames()
-    if (names) for (const n of names) await remote.deleteDelta(n)
+    if (names) {
+      await mapConcurrent(names, BLOB_CONCURRENCY, (name) => remote.deleteDelta(name))
+    }
 
     clearEmbedded(tombRows)
     const imageCount = Object.keys(built.img).length

@@ -17,6 +17,7 @@ export interface WebDavConfig {
 }
 
 const CONFIG_KEY = 'webdav_config'
+const digestChallenges = new Map<string, string>()
 
 export function getConfig(): WebDavConfig | null {
   const raw = prefs.get<string>(CONFIG_KEY, '')
@@ -129,7 +130,12 @@ export async function fetchFinal(
   const timer = setTimeout(() => controller.abort(), timeout)
 
   const headers: Record<string, string> = { ...(opts.headers ?? {}) }
-  headers['Authorization'] = authorization ?? basicAuth(cfg)
+  const authKey = url.origin
+  const cachedChallenge = digestChallenges.get(authKey)
+  const cachedDigest = cachedChallenge
+    ? buildDigestHeader(cachedChallenge, method, url, cfg)
+    : null
+  headers['Authorization'] = authorization ?? cachedDigest ?? basicAuth(cfg)
 
   let resp: Response
   try {
@@ -149,16 +155,31 @@ export async function fetchFinal(
   if (resp.status === 401) {
     const challenge = resp.headers.get('www-authenticate')
     if (challenge && challenge.toLowerCase().startsWith('digest')) {
+      digestChallenges.set(authKey, challenge)
       const digest = buildDigestHeader(challenge, method, url, cfg)
-      if (digest) return fetchFinal(cfg, method, rawUrl, opts, redirects, digest)
+      if (digest) {
+        // 排空响应后 undici 才能把连接归还池中复用。
+        await resp.arrayBuffer()
+        return fetchFinal(cfg, method, rawUrl, opts, redirects, digest)
+      }
     }
   }
 
   if ([301, 302, 307, 308].includes(resp.status)) {
     const location = resp.headers.get('location')
     if (location && redirects < 5) {
-      const next = new URL(location, url).toString()
-      return fetchFinal(cfg, method, next, opts, redirects + 1, authorization)
+      const nextUrl = new URL(location, url)
+      await resp.arrayBuffer()
+      // 跨主机重定向不沿用原主机的 Authorization。
+      const nextAuthorization = nextUrl.origin === url.origin ? authorization : undefined
+      return fetchFinal(
+        cfg,
+        method,
+        nextUrl.toString(),
+        opts,
+        redirects + 1,
+        nextAuthorization
+      )
     }
   }
 

@@ -176,7 +176,7 @@ export function buildBackupZip(): { zipPath: string; imageCount: number } {
   }
 
   const zip = new AdmZip()
-  zip.addFile('data.json', Buffer.from(JSON.stringify(data, null, 2), 'utf-8'))
+  zip.addFile('data.json', Buffer.from(JSON.stringify(data), 'utf-8'))
 
   let imageCount = 0
   for (const abs of imagePaths) {

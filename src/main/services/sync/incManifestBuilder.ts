@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import { getDb } from '../../db'
+import { mapConcurrent } from './concurrency'
 import {
   GROUPS,
   ENTITIES,
@@ -13,6 +14,7 @@ import { IncRemote, sha256Hex } from './incRemote'
 
 // manifest 构建：首次基线与 compaction 共用（与 Flutter inc_manifest_builder.dart 一致）。
 const CHUNK_SIZE = 250
+const BLOB_CONCURRENCY = 4
 
 interface BuildOptions {
   remote: IncRemote
@@ -45,6 +47,7 @@ export async function buildManifestFromLocal(opts: BuildOptions): Promise<Manife
   for (const spec of ENTITIES) {
     const rows = db.prepare(`SELECT * FROM ${spec.table}`).all() as Row[]
     const index: ChunkIndex[] = []
+    const pendingImages = new Set<string>()
 
     // 预取该实体全部子组行，按父 id 分桶
     const groupsByParent = new Map<string, Map<string, Row[]>>()
@@ -74,16 +77,17 @@ export async function buildManifestFromLocal(opts: BuildOptions): Promise<Manife
       for (const gr of groupRows) {
         if (imgCol) {
           const v = gr[imgCol]
-          if (typeof v === 'string' && v) await ensureImage(toLogical(v))
+          if (typeof v === 'string' && v) pendingImages.add(toLogical(v))
         }
         if (jsonCol) {
           for (const l of codec.logicalFromJsonList(gr[jsonCol] as string | undefined)) {
-            await ensureImage(l)
+            pendingImages.add(l)
           }
         }
       }
     }
 
+    const pendingChunks: Array<{ hash: string; bytes: Buffer }> = []
     for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
       const slice = rows.slice(i, Math.min(i + CHUNK_SIZE, rows.length))
       // 仅携带本分片父行的子组
@@ -100,20 +104,24 @@ export async function buildManifestFromLocal(opts: BuildOptions): Promise<Manife
       if (Object.keys(sliceGroups).length) obj.g = sliceGroups
       const blobBytes = Buffer.from(JSON.stringify(obj), 'utf-8')
       const hash = sha256Hex(blobBytes)
-      // 上传失败必须中止：残缺 manifest 会让其他设备对账时误删正常数据
-      if (!(await remote.putBlob(hash, blobBytes))) {
-        throw new Error(`分块上传失败: ${spec.table} ${hash}`)
-      }
+      pendingChunks.push({ hash, bytes: blobBytes })
       index.push({ h: hash, ids: slice.map((r) => String(r['id'])) })
     }
+    await mapConcurrent(pendingChunks, BLOB_CONCURRENCY, async ({ hash, bytes }) => {
+      // 上传失败必须中止：残缺 manifest 会让其他设备对账时误删正常数据
+      if (!(await remote.putBlob(hash, bytes))) {
+        throw new Error(`分块上传失败: ${spec.table} ${hash}`)
+      }
+    })
     chunks[spec.table] = index
 
     // 现场扫描图片（首建基线）
     for (const row of rows) {
       for (const logical of codec.referencedLogical(row, spec)) {
-        await ensureImage(logical)
+        pendingImages.add(logical)
       }
     }
+    await mapConcurrent([...pendingImages], BLOB_CONCURRENCY, ensureImage)
   }
 
   return {
