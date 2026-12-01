@@ -11,7 +11,9 @@ export function registerMediaIpc(): void {
   // ---- 书籍 ----
   ipcMain.handle('book:list', (_e, q: BookQuery) => bookDao.list(q))
   ipcMain.handle('book:get', (_e, id: string) => bookDao.getById(id))
-  ipcMain.handle('book:counts', () => bookDao.countByStatus())
+  ipcMain.handle('book:counts', (_e, filters?: { category?: string; keyword?: string }) =>
+    bookDao.countByStatus(filters)
+  )
   ipcMain.handle('book:metadata', () => bookDao.allMetadata())
   ipcMain.handle('book:create', (_e, input: BookInput) => bookDao.insert(input))
   ipcMain.handle('book:update', (_e, input: BookInput) => bookDao.update(input))
@@ -38,7 +40,9 @@ export function registerMediaIpc(): void {
   // ---- 游戏 ----
   ipcMain.handle('game:list', (_e, q: GameQuery) => gameDao.list(q))
   ipcMain.handle('game:get', (_e, id: string) => gameDao.getById(id))
-  ipcMain.handle('game:counts', () => gameDao.countByStatus())
+  ipcMain.handle('game:counts', (_e, filters?: { category?: string; keyword?: string }) =>
+    gameDao.countByStatus(filters)
+  )
   ipcMain.handle('game:metadata', () => gameDao.allMetadata())
   ipcMain.handle('game:create', (_e, input: GameInput) => gameDao.insert(input))
   ipcMain.handle('game:update', (_e, input: GameInput) => gameDao.update(input))

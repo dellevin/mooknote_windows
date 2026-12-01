@@ -69,7 +69,15 @@ import type {
   ReaderAnnotation,
   ReaderCategory,
   LanSyncStatus,
-  LanSyncOutcome
+  LanSyncOutcome,
+  PlayerBatchLinkResult,
+  PlayerEpisodeLink,
+  PlayerFavorite,
+  PlayerLibraryInput,
+  PlayerMediaItem,
+  PlayerOnlineDetail,
+  PlayerVodHistory,
+  PlayerWatchRecord
 } from '../shared/types'
 
 interface MediaQuery {
@@ -86,8 +94,8 @@ function crud<T, I>(prefix: string) {
   return {
     list: (q: MediaQuery = {}): Promise<T[]> => ipcRenderer.invoke(`${prefix}:list`, q),
     get: (id: string): Promise<T | null> => ipcRenderer.invoke(`${prefix}:get`, id),
-    counts: (): Promise<Record<string, number>> =>
-      ipcRenderer.invoke(`${prefix}:counts`),
+    counts: (filters?: Pick<MediaQuery, 'category' | 'keyword'>): Promise<Record<string, number>> =>
+      ipcRenderer.invoke(`${prefix}:counts`, filters),
     create: (input: I): Promise<T> => ipcRenderer.invoke(`${prefix}:create`, input),
     update: (input: I): Promise<T> => ipcRenderer.invoke(`${prefix}:update`, input),
     softDelete: (id: string): Promise<boolean> =>
@@ -439,6 +447,8 @@ const api = {
       ipcRenderer.invoke('search:bgm-test', token, proxy),
     doubanLogin: (): Promise<string | null> =>
       ipcRenderer.invoke('search:douban-login'),
+    doubanClearSession: (): Promise<void> =>
+      ipcRenderer.invoke('search:douban-clear-session'),
     doubanTest: (cookies: string, proxy: string): Promise<boolean> =>
       ipcRenderer.invoke('search:douban-test', cookies, proxy),
     doubanSearch: (
@@ -581,6 +591,8 @@ const api = {
       ipcRenderer.invoke('tag:toggle-hidden', id),
     move: (id: string, parentId: string, beforeId: string | null): Promise<boolean> =>
       ipcRenderer.invoke('tag:move', id, parentId, beforeId),
+    setOrder: (id: string, order: number): Promise<boolean> =>
+      ipcRenderer.invoke('tag:set-order', id, order),
     remove: (id: string, mode: TagDeleteMode, replacementName?: string): Promise<boolean> =>
       ipcRenderer.invoke('tag:remove', id, mode, replacementName),
     sync: (): Promise<number> => ipcRenderer.invoke('tag:sync'),
@@ -691,6 +703,219 @@ const api = {
     overlayCancel: (): Promise<{ ok: boolean }> =>
       ipcRenderer.invoke('color:overlay-cancel')
   },
+  player: {
+    open: (): Promise<boolean> => ipcRenderer.invoke('player:open'),
+    focus: (): Promise<boolean> => ipcRenderer.invoke('player:focus'),
+    isOpen: (): Promise<boolean> => ipcRenderer.invoke('player:is-open'),
+    closeWindow: (): Promise<boolean> => ipcRenderer.invoke('player:close-window'),
+    pickLocal: (): Promise<PlayerMediaItem[]> => ipcRenderer.invoke('player:pick-local'),
+    pickFolder: (): Promise<PlayerMediaItem[]> => ipcRenderer.invoke('player:pick-folder'),
+    onlineReady: (): Promise<boolean> => ipcRenderer.invoke('player:online-ready'),
+    onlineSearch: (keyword: string, page: number) =>
+      ipcRenderer.invoke('player:online-search', keyword, page),
+    onlineDetail: (vodId: string): Promise<PlayerOnlineDetail> =>
+      ipcRenderer.invoke('player:online-detail', vodId),
+    watchList: (vodId: string): Promise<PlayerWatchRecord[]> =>
+      ipcRenderer.invoke('player:watch-list', vodId),
+    watchSave: (
+      vodId: string,
+      title: string,
+      cover: string,
+      sourceName: string,
+      episodeName: string,
+      position: number,
+      duration: number,
+      finished: boolean
+    ): Promise<void> =>
+      ipcRenderer.invoke(
+        'player:watch-save',
+        vodId,
+        title,
+        cover,
+        sourceName,
+        episodeName,
+        position,
+        duration,
+        finished
+      ),
+    watchHistory: (): Promise<PlayerVodHistory[]> =>
+      ipcRenderer.invoke('player:watch-history'),
+    watchDeleteVod: (vodId: string): Promise<void> =>
+      ipcRenderer.invoke('player:watch-delete-vod', vodId),
+    watchClear: (): Promise<void> => ipcRenderer.invoke('player:watch-clear'),
+    favoriteList: (): Promise<PlayerFavorite[]> =>
+      ipcRenderer.invoke('player:favorite-list'),
+    favoriteAdd: (vodId: string, title: string, cover: string): Promise<void> =>
+      ipcRenderer.invoke('player:favorite-add', vodId, title, cover),
+    favoriteRemove: (vodId: string): Promise<void> =>
+      ipcRenderer.invoke('player:favorite-remove', vodId),
+    libAddMovie: (
+      input: PlayerLibraryInput,
+      mode: 'create' | 'overwrite',
+      targetId?: string
+    ) => ipcRenderer.invoke('player:lib-add-movie', input, mode, targetId),
+    libSearchMovies: (keyword: string) =>
+      ipcRenderer.invoke('player:lib-search-movies', keyword),
+    libEpisodes: (movieId: string): Promise<ProgressEntry[]> =>
+      ipcRenderer.invoke('player:lib-episodes', movieId),
+    libCreateEpisode: (movieId: string, title: string): Promise<ProgressEntry> =>
+      ipcRenderer.invoke('player:lib-create-episode', movieId, title),
+    linkBatch: (
+      vodId: string,
+      sourceName: string,
+      movieId: string,
+      episodeNames: string[]
+    ): Promise<PlayerBatchLinkResult> =>
+      ipcRenderer.invoke(
+        'player:link-batch',
+        vodId,
+        sourceName,
+        movieId,
+        episodeNames
+      ),
+    linkList: (vodId: string): Promise<PlayerEpisodeLink[]> =>
+      ipcRenderer.invoke('player:link-list', vodId),
+    linkSave: (
+      vodId: string,
+      sourceName: string,
+      episodeName: string,
+      movieId: string,
+      episodeId: string
+    ): Promise<void> =>
+      ipcRenderer.invoke(
+        'player:link-save',
+        vodId,
+        sourceName,
+        episodeName,
+        movieId,
+        episodeId
+      ),
+    linkRemove: (vodId: string, sourceName: string, episodeName: string): Promise<void> =>
+      ipcRenderer.invoke('player:link-remove', vodId, sourceName, episodeName),
+    linkMarkWatched: (
+      vodId: string,
+      sourceName: string,
+      episodeName: string
+    ): Promise<boolean> =>
+      ipcRenderer.invoke('player:link-mark-watched', vodId, sourceName, episodeName),
+    onStateChanged: (cb: (open: boolean) => void): (() => void) => {
+      const listener = (_e: unknown, open: boolean): void => cb(open)
+      ipcRenderer.on('player:state-changed', listener)
+      return () => ipcRenderer.removeListener('player:state-changed', listener)
+    }
+  },
+  // mpv 原生内核（双内核并存；--wid 嵌入宿主子窗口）
+  mpv: {
+    available: (): Promise<{ available: boolean; hint: string }> =>
+      ipcRenderer.invoke('mpv:available'),
+    start: (file: string, rect: { x: number; y: number; width: number; height: number }): Promise<boolean> =>
+      ipcRenderer.invoke('mpv:start', file, rect),
+    hostExitFullscreen: (rect: { x: number; y: number; width: number; height: number }): Promise<void> =>
+      ipcRenderer.invoke('mpv:host-exit-fullscreen', rect),
+    quit: (): Promise<void> => ipcRenderer.invoke('mpv:quit'),
+    load: (file: string): Promise<void> => ipcRenderer.invoke('mpv:load', file),
+    play: (): Promise<void> => ipcRenderer.invoke('mpv:play'),
+    pause: (): Promise<void> => ipcRenderer.invoke('mpv:pause'),
+    toggle: (): Promise<void> => ipcRenderer.invoke('mpv:toggle'),
+    stop: (): Promise<void> => ipcRenderer.invoke('mpv:stop'),
+    seek: (seconds: number, mode?: 'absolute' | 'relative'): Promise<void> =>
+      ipcRenderer.invoke('mpv:seek', seconds, mode),
+    setVolume: (v01: number): Promise<void> =>
+      ipcRenderer.invoke('mpv:volume', v01),
+    setSpeed: (rate: number): Promise<void> => ipcRenderer.invoke('mpv:speed', rate),
+    setMute: (mute: boolean): Promise<void> => ipcRenderer.invoke('mpv:mute', mute),
+    osd: (text: string, durationMs?: number): Promise<void> =>
+      ipcRenderer.invoke('mpv:osd', text, durationMs),
+    // 原生控制窗：全屏 + 窗口模式（本地 mpv 嵌入态）共用
+    controlAttach: (rect: { x: number; y: number; width: number; height: number }): Promise<void> =>
+      ipcRenderer.invoke('mpv:control-attach', rect),
+    controlDetach: (): Promise<void> => ipcRenderer.invoke('mpv:control-detach'),
+    controlRelocate: (rect: {
+      x: number
+      y: number
+      width: number
+      height: number
+    }): Promise<void> => ipcRenderer.invoke('mpv:control-relocate', rect),
+    controlEnter: (rect: { x: number; y: number; width: number; height: number }): Promise<void> =>
+      ipcRenderer.invoke('mpv:control-enter', rect),
+    controlExit: (rect: { x: number; y: number; width: number; height: number }): Promise<void> =>
+      ipcRenderer.invoke('mpv:control-exit', rect),
+    controlVisibility: (hidden: boolean): Promise<void> =>
+      ipcRenderer.invoke('mpv:control-visibility', hidden),
+    controlMouseMove: (): Promise<void> => ipcRenderer.invoke('mpv:control-mousemove'),
+    controlPrev: (): Promise<void> => ipcRenderer.invoke('mpv:control-prev'),
+    controlNext: (): Promise<void> => ipcRenderer.invoke('mpv:control-next'),
+    controlExitFullscreen: (): Promise<void> =>
+      ipcRenderer.invoke('mpv:control-exit-fullscreen'),
+    // DOM 弹窗期间隐藏/恢复原生视频宿主与控制窗，避免置顶窗盖住确认对话框
+    overlayBegin: (): Promise<void> => ipcRenderer.invoke('mpv:overlay-begin'),
+    overlayEnd: (): Promise<void> => ipcRenderer.invoke('mpv:overlay-end'),
+    screenshot: (filePath: string): Promise<void> =>
+      ipcRenderer.invoke('mpv:screenshot', filePath),
+    status: () => ipcRenderer.invoke('mpv:status'),
+    recentLog: (): Promise<string> => ipcRenderer.invoke('mpv:recent-log'),
+    getProp: (name: string): Promise<unknown> => ipcRenderer.invoke('mpv:prop', name),
+    onStatus: (cb: (status: unknown) => void): (() => void) => {
+      const listener = (_e: unknown, status: unknown): void => cb(status)
+      ipcRenderer.on('mpv:status', listener)
+      return () => ipcRenderer.removeListener('mpv:status', listener)
+    },
+    onEnded: (cb: () => void): (() => void) => {
+      const listener = (): void => cb()
+      ipcRenderer.on('mpv:ended', listener)
+      return () => ipcRenderer.removeListener('mpv:ended', listener)
+    },
+    onError: (cb: (message: string) => void): (() => void) => {
+      const listener = (_e: unknown, message: string): void => cb(message)
+      ipcRenderer.on('mpv:error', listener)
+      return () => ipcRenderer.removeListener('mpv:error', listener)
+    },
+    onLog: (cb: (line: string) => void): (() => void) => {
+      const listener = (_e: unknown, line: string): void => cb(line)
+      ipcRenderer.on('mpv:log', listener)
+      return () => ipcRenderer.removeListener('mpv:log', listener)
+    },
+    // 全屏原生控制窗回传到播放器主窗口的事件
+    onControlMouseMove: (cb: () => void): (() => void) => {
+      const listener = (): void => cb()
+      ipcRenderer.on('mpv:control-mousemove', listener)
+      return () => ipcRenderer.removeListener('mpv:control-mousemove', listener)
+    },
+    onControlPrev: (cb: () => void): (() => void) => {
+      const listener = (): void => cb()
+      ipcRenderer.on('mpv:control-prev', listener)
+      return () => ipcRenderer.removeListener('mpv:control-prev', listener)
+    },
+    onControlNext: (cb: () => void): (() => void) => {
+      const listener = (): void => cb()
+      ipcRenderer.on('mpv:control-next', listener)
+      return () => ipcRenderer.removeListener('mpv:control-next', listener)
+    },
+    onControlExitFullscreen: (cb: () => void): (() => void) => {
+      const listener = (): void => cb()
+      ipcRenderer.on('mpv:control-exit-fullscreen', listener)
+      return () => ipcRenderer.removeListener('mpv:control-exit-fullscreen', listener)
+    },
+    // 控制窗模式切换（fullscreen=含退出全屏按钮，windowed=隐藏该按钮）
+    onControlMode: (cb: (mode: 'fullscreen' | 'windowed') => void): (() => void) => {
+      const listener = (_e: unknown, mode: 'fullscreen' | 'windowed'): void => cb(mode)
+      ipcRenderer.on('mpv:control-mode', listener)
+      return () => ipcRenderer.removeListener('mpv:control-mode', listener)
+    }
+  },
+  // 播放器通用辅助（文件位置/剪贴板/截图保存）
+  playerUtil: {
+    showItem: (filePath: string): Promise<void> =>
+      ipcRenderer.invoke('player-util:show-item', filePath),
+    copyText: (text: string): Promise<void> =>
+      ipcRenderer.invoke('player-util:copy-text', text),
+    saveScreenshot: (dataUrl: string, defaultName: string): Promise<string | null> =>
+      ipcRenderer.invoke('player-util:save-screenshot', dataUrl, defaultName),
+    pickScreenshotPath: (defaultName: string): Promise<string | null> =>
+      ipcRenderer.invoke('player-util:pick-screenshot-path', defaultName),
+    openMpvConfig: (): Promise<boolean> =>
+      ipcRenderer.invoke('player-util:open-mpv-config')
+  },
   // 电子书阅读器（独立窗口 + 独立 reader.db）
   reader: {
     open: (): Promise<boolean> => ipcRenderer.invoke('reader:open'),
@@ -712,10 +937,10 @@ const api = {
       author: string
     ): Promise<ReaderBook | null> =>
       ipcRenderer.invoke('reader:rename', id, { title, author }),
-    openBook: (id: string): Promise<boolean> =>
-      ipcRenderer.invoke('reader:open-book', id),
-    bookUrl: (id: string): Promise<string | null> =>
-      ipcRenderer.invoke('reader:book-url', id),
+    openBook: (id: string, targetCfi?: string): Promise<boolean> =>
+      ipcRenderer.invoke('reader:open-book', id, targetCfi),
+    bookUrl: (id: string, targetCfi?: string): Promise<string | null> =>
+      ipcRenderer.invoke('reader:book-url', id, targetCfi),
     backShelf: (): Promise<boolean> => ipcRenderer.invoke('reader:back-shelf'),
     pickCover: (id: string): Promise<ReaderBook | null> =>
       ipcRenderer.invoke('reader:pick-cover', id),
@@ -744,6 +969,24 @@ const api = {
       ipcRenderer.invoke('reader:bookmark-toggle', { bookId, ...payload }),
     removeBookmark: (bookId: string, cfi: string): Promise<boolean> =>
       ipcRenderer.invoke('reader:bookmark-remove', bookId, cfi),
+    // 高亮 / 摘抄
+    saveAnnotation: (payload: {
+      bookId: string
+      type: 'highlight' | 'excerpt'
+      value: string
+      color: string
+      note?: string | null
+      chapter?: string | null
+      text?: string | null
+    }): Promise<ReaderAnnotation> => ipcRenderer.invoke('reader:annotation-save', payload),
+    updateAnnotation: (
+      id: string,
+      patch: { type?: string; color?: string | null; note?: string | null }
+    ): Promise<boolean> => ipcRenderer.invoke('reader:annotation-update', id, patch),
+    removeAnnotation: (id: string): Promise<boolean> =>
+      ipcRenderer.invoke('reader:annotation-remove', id),
+    getAnnotation: (id: string): Promise<ReaderAnnotation | null> =>
+      ipcRenderer.invoke('reader:annotation-get', id),
     listCategories: (): Promise<ReaderCategory[]> =>
       ipcRenderer.invoke('reader:cat-list'),
     addCategory: (
@@ -825,6 +1068,10 @@ function exposeReaderFrame(): void {
     annotations: api.reader.annotations,
     toggleBookmark: api.reader.toggleBookmark,
     removeBookmark: api.reader.removeBookmark,
+    saveAnnotation: api.reader.saveAnnotation,
+    updateAnnotation: api.reader.updateAnnotation,
+    removeAnnotation: api.reader.removeAnnotation,
+    getAnnotation: api.reader.getAnnotation,
     fonts: api.reader.fonts,
     onHostEvent: api.reader.onHostEvent
   }

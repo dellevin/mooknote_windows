@@ -4,7 +4,7 @@
 // 返回书架时再切回本页，因此本页不内嵌阅读 iframe。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import type { ReaderBook, ReaderCategory, ReaderFont } from '@shared/types'
+import type { ReaderBook, ReaderCategory, ReaderFont, ReaderAnnotation } from '@shared/types'
 
 // meta.bare=true 为独立阅读窗口；/reader-embed 无 bare，内嵌在主窗口工具栏内容区
 const route = useRoute()
@@ -360,9 +360,9 @@ async function importBooks(): Promise<void> {
   }
 }
 
-async function openBook(book: ReaderBook): Promise<void> {
+async function openBook(book: ReaderBook, targetCfi?: string): Promise<void> {
   if (embedded.value) {
-    const base = await window.mook.reader.bookUrl(book.id)
+    const base = await window.mook.reader.bookUrl(book.id, targetCfi)
     if (!base) {
       showToast('书籍文件不存在')
       return
@@ -370,8 +370,123 @@ async function openBook(book: ReaderBook): Promise<void> {
     readingUrl.value = `${base}&embedded=true`
     return
   }
-  const ok = await window.mook.reader.openBook(book.id)
+  const ok = await window.mook.reader.openBook(book.id, targetCfi)
   if (!ok) showToast('书籍文件不存在')
+}
+
+// ---- 批注 / 书签管理（书架层） ----
+const HIGHLIGHT_COLORS = ['#FFEB3B', '#A1F58B', '#82D7FF', '#FF9EB5']
+const EXCERPT_COLOR = '#E8A33D'
+const annManagerBook = ref<ReaderBook | null>(null)
+const annAll = ref<ReaderAnnotation[]>([])
+const annTab = ref<'annotations' | 'bookmarks'>('annotations')
+const annLoading = ref(false)
+const editingAnn = ref<ReaderAnnotation | null>(null)
+const editNote = ref('')
+const editColor = ref('')
+
+const annotationList = computed(() =>
+  annAll.value
+    .filter((a) => a.type === 'highlight' || a.type === 'excerpt')
+    .slice()
+    .reverse()
+)
+const bookmarkList = computed(() =>
+  annAll.value.filter((a) => a.type === 'bookmark').slice().reverse()
+)
+const currentAnnList = computed(() =>
+  annTab.value === 'annotations' ? annotationList.value : bookmarkList.value
+)
+
+async function openAnnManager(book: ReaderBook): Promise<void> {
+  annManagerBook.value = book
+  annTab.value = 'annotations'
+  editingAnn.value = null
+  annLoading.value = true
+  try {
+    annAll.value = await window.mook.reader.annotations(book.id)
+  } finally {
+    annLoading.value = false
+  }
+}
+
+async function refreshAnnList(): Promise<void> {
+  if (!annManagerBook.value) return
+  annAll.value = await window.mook.reader.annotations(annManagerBook.value.id)
+}
+
+function closeAnnManager(): void {
+  annManagerBook.value = null
+  editingAnn.value = null
+}
+
+function isExcerpt(a: ReaderAnnotation): boolean {
+  return a.type === 'excerpt'
+}
+
+async function copyAnnText(a: ReaderAnnotation): Promise<void> {
+  const text = a.text || a.note || ''
+  if (!text) {
+    showToast('没有可复制的内容')
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(text)
+    showToast('已复制到剪贴板')
+  } catch {
+    // 剪贴板权限受限时的兜底
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    document.execCommand('copy')
+    ta.remove()
+    showToast('已复制到剪贴板')
+  }
+}
+
+function jumpToAnn(a: ReaderAnnotation): void {
+  if (!annManagerBook.value) return
+  const book = annManagerBook.value
+  closeAnnManager()
+  void openBook(book, a.value)
+}
+
+function startEdit(a: ReaderAnnotation): void {
+  editingAnn.value = a
+  editNote.value = a.note || ''
+  editColor.value = a.color || HIGHLIGHT_COLORS[0]
+}
+
+function cancelEdit(): void {
+  editingAnn.value = null
+}
+
+async function saveAnnEdit(): Promise<void> {
+  const a = editingAnn.value
+  if (!a) return
+  if (a.type === 'excerpt') {
+    await window.mook.reader.updateAnnotation(a.id, { note: editNote.value.trim() })
+  } else if (a.type === 'highlight') {
+    await window.mook.reader.updateAnnotation(a.id, { color: editColor.value })
+  }
+  editingAnn.value = null
+  await refreshAnnList()
+}
+
+async function removeAnn(a: ReaderAnnotation): Promise<void> {
+  const label = a.type === 'bookmark' ? '书签' : a.type === 'excerpt' ? '摘抄' : '高亮'
+  const ok = await askConfirm('删除' + label, `确定删除这条${label}吗？删除后不可恢复。`)
+  if (!ok) return
+  if (a.type === 'bookmark') {
+    await window.mook.reader.removeBookmark(annManagerBook.value!.id, a.value)
+  } else {
+    await window.mook.reader.removeAnnotation(a.id)
+  }
+  if (editingAnn.value?.id === a.id) editingAnn.value = null
+  await refreshAnnList()
 }
 
 const backupMenuOpen = ref(false)
@@ -417,6 +532,25 @@ const READER_THEMES = [
   { name: '护眼', backgroundColor: '#e8efe4', fontColor: '#23301f' },
   { name: '夜间', backgroundColor: '#1e2128', fontColor: '#c8ccd4' }
 ]
+
+// 书库（书架界面）主题，与阅读主题同名同色系；变量定义见 <style>
+type ShelfThemeKey = 'paper' | 'white' | 'green' | 'night'
+const SHELF_THEMES: { key: ShelfThemeKey; name: string; bg: string; fg: string }[] = [
+  { key: 'paper', name: '暖纸', bg: '#f2efe7', fg: '#3d3a30' },
+  { key: 'white', name: '纯白', bg: '#f5f6f8', fg: '#1f2329' },
+  { key: 'green', name: '护眼', bg: '#e8efe4', fg: '#23301f' },
+  { key: 'night', name: '夜间', bg: '#1e2128', fg: '#c8ccd4' }
+]
+const SHELF_THEME_KEY = 'readerShelfTheme'
+const shelfTheme = ref<ShelfThemeKey>('paper')
+async function loadShelfTheme(): Promise<void> {
+  const saved = await window.mook.prefs.get<ShelfThemeKey>(SHELF_THEME_KEY, 'paper')
+  shelfTheme.value = SHELF_THEMES.some((t) => t.key === saved) ? saved : 'paper'
+}
+async function setShelfTheme(key: ShelfThemeKey): Promise<void> {
+  shelfTheme.value = key
+  await window.mook.prefs.set(SHELF_THEME_KEY, key)
+}
 const readerSettingsOpen = ref(false)
 const readerSettingsLoading = ref(false)
 const fontManagerOpen = ref(false)
@@ -704,6 +838,7 @@ function winClose(): void {
 }
 
 onMounted(() => {
+  void loadShelfTheme()
   void loadBooks()
   void loadCategories()
   window.addEventListener('message', onReaderMessage)
@@ -719,7 +854,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="reader-win" :class="{ embedded }">
+  <div class="reader-win" :class="{ embedded }" :data-shelf-theme="shelfTheme">
     <!-- 自绘标题栏：仅独立无边框窗口需要；内嵌在主窗口时隐藏 -->
     <div v-if="!embedded" class="reader-titlebar">
       <div class="rt-drag"></div>
@@ -1068,6 +1203,13 @@ onBeforeUnmount(() => {
                     <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
                   </svg>
                 </button>
+                <button class="mask-icon" title="批注 / 书签管理" @click.stop="openAnnManager(book)">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+                    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                    <path d="M9 9h6M9 13h4" />
+                  </svg>
+                </button>
                 <button class="mask-icon danger" title="从书架移除" @click.stop="removeBook(book)">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
                     stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -1109,6 +1251,13 @@ onBeforeUnmount(() => {
             <template v-else>未开始</template>
           </div>
           <div class="bl-ops" @click.stop>
+            <button title="批注 / 书签管理" @click="openAnnManager(book)">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+                stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                <path d="M9 9h6M9 13h4" />
+              </svg>
+            </button>
             <button title="编辑书籍信息" @click="openEdit(book)">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
                 stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -1290,7 +1439,20 @@ onBeforeUnmount(() => {
             </section>
 
             <section class="reader-settings-section">
-              <h3>主题</h3>
+              <h3>书库主题</h3>
+              <div class="reader-theme-list">
+                <button v-for="theme in SHELF_THEMES" :key="theme.key" type="button"
+                  :class="{ on: shelfTheme === theme.key }"
+                  :title="theme.name"
+                  :style="{ backgroundColor: theme.bg, color: theme.fg }"
+                  @click="setShelfTheme(theme.key)">
+                  <span v-if="shelfTheme === theme.key"></span>
+                </button>
+              </div>
+            </section>
+
+            <section class="reader-settings-section">
+              <h3>书籍主题</h3>
               <div class="reader-theme-list">
                 <button v-for="theme in READER_THEMES" :key="theme.name" type="button"
                   :class="{ on: readerStyle.backgroundColor === theme.backgroundColor }"
@@ -1413,6 +1575,107 @@ onBeforeUnmount(() => {
       </div>
     </Transition>
 
+    <Transition name="sheet">
+      <div v-if="annManagerBook" class="sheet-mask" @click.self="closeAnnManager">
+        <div class="sheet ann-sheet">
+          <div class="sheet-nav">
+            <button class="sheet-nav-btn" @click="closeAnnManager">关闭</button>
+            <div class="sheet-nav-title ann-nav-title">
+              <span class="ann-nav-book">{{ annManagerBook.title }}</span>
+              <div class="ann-tabs">
+                <button :class="{ on: annTab === 'annotations' }" @click="annTab = 'annotations'">
+                  批注（{{ annotationList.length }}）
+                </button>
+                <button :class="{ on: annTab === 'bookmarks' }" @click="annTab = 'bookmarks'">
+                  书签（{{ bookmarkList.length }}）
+                </button>
+              </div>
+            </div>
+            <span class="reader-settings-nav-spacer"></span>
+          </div>
+          <div class="sheet-body ann-body">
+            <div v-if="annLoading" class="reader-settings-empty">加载中…</div>
+            <div v-else-if="!currentAnnList.length" class="reader-settings-empty">
+              {{ annTab === 'annotations'
+                ? '还没有批注，阅读时选中文字即可高亮或摘抄'
+                : '还没有书签，阅读时点顶部书签图标即可添加' }}
+            </div>
+            <div v-else class="ann-list">
+              <div v-for="a in currentAnnList" :key="a.id" class="ann-row">
+                <template v-if="editingAnn?.id !== a.id">
+                  <div class="ann-row-main">
+                    <div class="ann-row-meta">
+                      <span class="ann-tag" :class="a.type">
+                        {{ a.type === 'bookmark' ? '书签' : isExcerpt(a) ? '摘抄' : '高亮' }}
+                      </span>
+                      <span v-if="a.type === 'highlight'" class="ann-dot"
+                        :style="{ background: a.color || '#FFEB3B' }"></span>
+                      <span class="ann-chapter">{{ a.chapter || '' }}</span>
+                    </div>
+                    <div class="ann-row-text">{{ a.text || a.note || '' }}</div>
+                    <div v-if="isExcerpt(a) && a.note && a.text" class="ann-row-note">
+                      我的评价：{{ a.note }}
+                    </div>
+                  </div>
+                  <div class="ann-row-ops">
+                    <button title="复制原文" @click="copyAnnText(a)">
+                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="9" y="9" width="11" height="11" rx="2" />
+                        <path d="M5 15V5a2 2 0 0 1 2-2h10" />
+                      </svg>
+                    </button>
+                    <button v-if="a.type !== 'bookmark'" title="编辑" @click="startEdit(a)">
+                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 20h9" />
+                        <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                      </svg>
+                    </button>
+                    <button title="打开书籍并跳转" @click="jumpToAnn(a)">
+                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M15 3h6v6" />
+                        <path d="M10 14 21 3" />
+                        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                      </svg>
+                    </button>
+                    <button class="danger" title="删除" @click="removeAnn(a)">
+                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M3 6h18" />
+                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                      </svg>
+                    </button>
+                  </div>
+                </template>
+
+                <!-- 行内编辑态 -->
+                <div v-else class="ann-edit">
+                  <template v-if="editingAnn.type === 'excerpt'">
+                    <label class="ann-edit-label">我的评价</label>
+                    <textarea v-model="editNote" rows="3" placeholder="写下对这段内容的想法…"></textarea>
+                  </template>
+                  <template v-else>
+                    <label class="ann-edit-label">高亮颜色</label>
+                    <div class="ann-edit-colors">
+                      <button v-for="c in HIGHLIGHT_COLORS" :key="c"
+                        :class="{ on: editColor === c }" :style="{ background: c }"
+                        @click="editColor = c"></button>
+                    </div>
+                  </template>
+                  <div class="ann-edit-actions">
+                    <button class="ann-edit-cancel" @click="cancelEdit">取消</button>
+                    <button class="ann-edit-save" @click="saveAnnEdit">保存</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Transition>
+
     <Transition name="toast">
       <div v-if="toast" class="toast">{{ toast }}</div>
     </Transition>
@@ -1428,11 +1691,73 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* ---- 书库主题变量：默认暖纸与原硬编码色完全一致，切换 data-shelf-theme 换肤 ---- */
+.reader-win {
+  --sh-bg: #f2efe7;
+  --sh-bg-2: #ece7dc;
+  --sh-surface: #f8f6f1;
+  --sh-surface-2: #ffffff;
+  --sh-ink: #3d3a30;
+  --sh-ink-2: #5d584c;
+  --sh-ink-3: #8a8578;
+  --sh-accent: #c25a26;
+  --sh-accent-soft: rgba(209, 98, 42, 0.14);
+  --sh-line: rgba(60, 50, 30, 0.1);
+  --sh-line-strong: rgba(60, 50, 30, 0.18);
+  --sh-hover: rgba(60, 50, 30, 0.07);
+  --sh-overlay: rgba(35, 31, 22, 0.3);
+}
+.reader-win[data-shelf-theme='white'] {
+  --sh-bg: #f5f6f8;
+  --sh-bg-2: #eceef2;
+  --sh-surface: #ffffff;
+  --sh-surface-2: #ffffff;
+  --sh-ink: #1f2329;
+  --sh-ink-2: #4a5060;
+  --sh-ink-3: #8a909c;
+  --sh-accent: #2563eb;
+  --sh-accent-soft: rgba(37, 99, 235, 0.12);
+  --sh-line: rgba(30, 35, 45, 0.1);
+  --sh-line-strong: rgba(30, 35, 45, 0.18);
+  --sh-hover: rgba(30, 35, 45, 0.06);
+  --sh-overlay: rgba(15, 20, 30, 0.32);
+}
+.reader-win[data-shelf-theme='green'] {
+  --sh-bg: #e8efe4;
+  --sh-bg-2: #dfe8d9;
+  --sh-surface: #f2f6ee;
+  --sh-surface-2: #fafcf8;
+  --sh-ink: #23301f;
+  --sh-ink-2: #46543f;
+  --sh-ink-3: #74806c;
+  --sh-accent: #3a7d44;
+  --sh-accent-soft: rgba(58, 125, 68, 0.14);
+  --sh-line: rgba(35, 48, 31, 0.12);
+  --sh-line-strong: rgba(35, 48, 31, 0.2);
+  --sh-hover: rgba(35, 48, 31, 0.07);
+  --sh-overlay: rgba(25, 35, 22, 0.3);
+}
+.reader-win[data-shelf-theme='night'] {
+  --sh-bg: #1e2128;
+  --sh-bg-2: #181b20;
+  --sh-surface: #262a33;
+  --sh-surface-2: #2f343e;
+  --sh-ink: #c8ccd4;
+  --sh-ink-2: #9aa1ad;
+  --sh-ink-3: #6f7682;
+  --sh-accent: #e8a33d;
+  --sh-accent-soft: rgba(232, 163, 61, 0.16);
+  --sh-line: rgba(255, 255, 255, 0.1);
+  --sh-line-strong: rgba(255, 255, 255, 0.18);
+  --sh-hover: rgba(255, 255, 255, 0.07);
+  --sh-overlay: rgba(0, 0, 0, 0.45);
+}
+
 .reader-win {
   position: fixed;
   inset: 0;
-  background: #ece7dc;
-  color: #2b2f36;
+  background: var(--sh-bg-2);
+  color: var(--sh-ink);
   font-family: system-ui, 'Microsoft YaHei', sans-serif;
   user-select: none;
   display: flex;
@@ -1454,7 +1779,7 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   border: none;
-  background: #f5f1e8;
+  background: var(--sh-surface);
 }
 
 /* ---- 自绘标题栏 ---- */
@@ -1462,7 +1787,7 @@ onBeforeUnmount(() => {
   flex: 0 0 36px;
   display: flex;
   align-items: stretch;
-  background: #ece7dc;
+  background: var(--sh-bg-2);
 }
 .rt-drag {
   flex: 1;
@@ -1479,7 +1804,7 @@ onBeforeUnmount(() => {
   width: 46px;
   border: none;
   background: transparent;
-  color: #5d584c;
+  color: var(--sh-ink-2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1489,8 +1814,8 @@ onBeforeUnmount(() => {
     color 0.12s;
 }
 .rt-btn:hover {
-  background: rgba(60, 50, 30, 0.1);
-  color: #2b2f36;
+  background: var(--sh-line);
+  color: var(--sh-ink);
 }
 .rt-btn.rt-close:hover {
   background: #e81123;
@@ -1512,7 +1837,7 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   padding: 18px 12px 14px;
   overflow: hidden;
-  border-right: 1px solid rgba(60, 50, 30, 0.1);
+  border-right: 1px solid var(--sh-line);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -1532,8 +1857,8 @@ onBeforeUnmount(() => {
   margin: 6px 0 4px;
   padding: 6px 9px;
   border-radius: 8px;
-  background: rgba(60, 50, 30, 0.07);
-  color: #9a9484;
+  background: var(--sh-hover);
+  color: var(--sh-ink-3);
 }
 .cat-search input {
   flex: 1;
@@ -1543,13 +1868,13 @@ onBeforeUnmount(() => {
   background: transparent;
   font-size: 12.5px;
   font-family: inherit;
-  color: #3d3a30;
+  color: var(--sh-ink);
 }
-.cat-search input::placeholder { color: #aaa494; }
+.cat-search input::placeholder { color: var(--sh-ink-3); }
 .cat-empty {
   padding: 12px 10px;
   font-size: 12.5px;
-  color: #a8a18c;
+  color: var(--sh-ink-3);
 }
 .cat-side.collapsed {
   flex-basis: 52px;
@@ -1568,11 +1893,11 @@ onBeforeUnmount(() => {
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: #8a8578;
+  color: var(--sh-ink-3);
   cursor: pointer;
 }
-.rail-btn:hover { background: rgba(60, 50, 30, 0.08); color: #3d3a30; }
-.rail-btn.on { background: rgba(209, 98, 42, 0.14); color: #c25a26; }
+.rail-btn:hover { background: rgba(60, 50, 30, 0.08); color: var(--sh-ink); }
+.rail-btn.on { background: rgba(209, 98, 42, 0.14); color: var(--sh-accent); }
 .rail-add { margin-top: auto; }
 
 /* 收起态分类浮层：fixed 避免被 aside 的 overflow:hidden 裁切 */
@@ -1591,7 +1916,7 @@ onBeforeUnmount(() => {
   background: rgba(255, 253, 248, 0.94);
   -webkit-backdrop-filter: blur(24px) saturate(1.5);
   backdrop-filter: blur(24px) saturate(1.5);
-  box-shadow: 0 10px 34px rgba(60, 45, 20, 0.22), 0 0 0 1px rgba(60, 50, 30, 0.08);
+  box-shadow: 0 10px 34px rgba(60, 45, 20, 0.22), 0 0 0 1px var(--sh-hover);
   animation: rp-in 0.16s ease;
 }
 @keyframes rp-in {
@@ -1612,12 +1937,12 @@ onBeforeUnmount(() => {
   padding: 8px 10px;
   font-size: 13px;
   font-family: inherit;
-  color: #3d3a30;
+  color: var(--sh-ink);
   cursor: pointer;
   text-align: left;
 }
-.rp-item:hover { background: rgba(60, 50, 30, 0.07); }
-.rp-item.on { background: rgba(209, 98, 42, 0.14); color: #c25a26; font-weight: 600; }
+.rp-item:hover { background: var(--sh-hover); }
+.rp-item.on { background: rgba(209, 98, 42, 0.14); color: var(--sh-accent); font-weight: 600; }
 .rp-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1626,14 +1951,14 @@ onBeforeUnmount(() => {
 .rp-count {
   flex: 0 0 auto;
   font-size: 11.5px;
-  color: #a8a18c;
+  color: var(--sh-ink-3);
 }
-.rp-item.on .rp-count { color: #c25a26; }
+.rp-item.on .rp-count { color: var(--sh-accent); }
 .rp-sep {
   flex: 0 0 auto;
   height: 1px;
   margin: 5px 8px;
-  background: rgba(60, 50, 30, 0.1);
+  background: var(--sh-line);
 }
 .rp-scroll {
   flex: 1 1 auto;
@@ -1652,10 +1977,10 @@ onBeforeUnmount(() => {
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: #b0aa98;
+  color: var(--sh-ink-3);
   cursor: pointer;
 }
-.brand-collapse:hover { background: rgba(60, 50, 30, 0.08); color: #5d584c; }
+.brand-collapse:hover { background: rgba(60, 50, 30, 0.08); color: var(--sh-ink-2); }
 .cat-item-wrap { position: relative; }
 /* 拖拽排序：整行可拖，放置位置用顶部/底部高亮线提示 */
 .cat-item-wrap[draggable='true'] .cat-item { cursor: grab; }
@@ -1687,14 +2012,14 @@ onBeforeUnmount(() => {
   background: transparent;
   font-size: 13.5px;
   font-family: inherit;
-  color: #5d584c;
+  color: var(--sh-ink-2);
   cursor: pointer;
   text-align: left;
 }
-.cat-item:hover { background: rgba(60, 50, 30, 0.06); }
+.cat-item:hover { background: var(--sh-hover); }
 .cat-item.on {
-  background: rgba(60, 50, 30, 0.1);
-  color: #3d3a30;
+  background: var(--sh-line);
+  color: var(--sh-ink);
   font-weight: 600;
 }
 .ci-name {
@@ -1705,9 +2030,9 @@ onBeforeUnmount(() => {
 .ci-count {
   flex: 0 0 auto;
   font-size: 11.5px;
-  color: #a8a18c;
+  color: var(--sh-ink-3);
 }
-.cat-item.on .ci-count { color: #8a8578; }
+.cat-item.on .ci-count { color: var(--sh-ink-3); }
 .cat-ops {
   position: absolute;
   right: 6px;
@@ -1728,14 +2053,14 @@ onBeforeUnmount(() => {
   border: none;
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.85);
-  color: #6d675a;
+  color: var(--sh-ink-2);
   cursor: pointer;
 }
-.cat-ops button:hover { color: #2b2720; background: #fff; }
+.cat-ops button:hover { color: var(--sh-ink); background: var(--sh-surface-2); }
 .cat-sep {
   height: 1px;
   margin: 8px 10px;
-  background: rgba(60, 50, 30, 0.08);
+  background: var(--sh-hover);
 }
 
 /* ---- iOS 风确认弹窗 ---- */
@@ -1743,7 +2068,7 @@ onBeforeUnmount(() => {
   position: fixed;
   inset: 0;
   z-index: 200;
-  background: rgba(35, 31, 22, 0.28);
+  background: var(--sh-overlay);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1752,7 +2077,7 @@ onBeforeUnmount(() => {
 .confirm-box {
   width: 270px;
   max-width: 100%;
-  background: rgba(248, 246, 241, 0.98);
+  background: color-mix(in srgb, var(--sh-surface) 98%, transparent);
   border-radius: 14px;
   overflow: hidden;
   box-shadow: 0 18px 48px rgba(40, 32, 18, 0.3);
@@ -1764,17 +2089,17 @@ onBeforeUnmount(() => {
 .confirm-title {
   font-size: 15px;
   font-weight: 600;
-  color: #2b2720;
+  color: var(--sh-ink);
 }
 .confirm-msg {
   margin-top: 6px;
   font-size: 12.5px;
   line-height: 1.5;
-  color: #7c766a;
+  color: var(--sh-ink-2);
 }
 .confirm-actions {
   display: flex;
-  border-top: 1px solid rgba(60, 50, 30, 0.12);
+  border-top: 1px solid var(--sh-line);
 }
 .confirm-btn {
   flex: 1;
@@ -1783,13 +2108,13 @@ onBeforeUnmount(() => {
   background: transparent;
   font-size: 14.5px;
   font-family: inherit;
-  color: #4a463c;
+  color: var(--sh-ink-2);
   cursor: pointer;
 }
 .confirm-btn + .confirm-btn {
-  border-left: 1px solid rgba(60, 50, 30, 0.12);
+  border-left: 1px solid var(--sh-line);
 }
-.confirm-btn:hover { background: rgba(60, 50, 30, 0.05); }
+.confirm-btn:hover { background: var(--sh-hover); }
 .confirm-btn.danger { color: #d14b4b; font-weight: 600; }
 .confirm-btn.danger:hover { background: rgba(209, 75, 75, 0.08); }
 .confirm-title.danger { color: #d14b4b; }
@@ -1797,7 +2122,7 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   height: 1px;
   margin: 6px 0 6px;
-  background: rgba(60, 50, 30, 0.1);
+  background: var(--sh-line);
 }
 .cat-add {
   width: 100%;
@@ -1811,19 +2136,19 @@ onBeforeUnmount(() => {
   background: transparent;
   font-size: 13px;
   font-family: inherit;
-  color: #8a8578;
+  color: var(--sh-ink-3);
   cursor: pointer;
 }
-.cat-add:hover { background: rgba(60, 50, 30, 0.06); color: #5d584c; }
+.cat-add:hover { background: rgba(60, 50, 30, 0.06); color: var(--sh-ink-2); }
 /* 分类弹窗：Apple 分组列表风，删除做成独立白底卡片里的居中文本行 */
 .cat-dialog { width: 380px; }
 .cat-order-input {
   flex: 0 0 72px !important;
   text-align: center;
   padding: 5px 8px !important;
-  border: 1px solid rgba(60, 50, 30, 0.2) !important;
+  border: 1px solid var(--sh-line-strong) !important;
   border-radius: 8px;
-  background: #f6f4ee !important;
+  background: var(--sh-surface) !important;
 }
 .cat-dialog-body { padding: 16px 16px 18px; }
 .cat-dialog .sheet-row { cursor: default; }
@@ -1833,7 +2158,7 @@ onBeforeUnmount(() => {
   padding: 13px 16px;
   border: none;
   border-radius: 12px;
-  background: #fff;
+  background: var(--sh-surface-2);
   color: #d14b4b;
   font-size: 14px;
   font-family: inherit;
@@ -1877,7 +2202,7 @@ onBeforeUnmount(() => {
 .cat-hidden {
   margin-top: 10px;
   padding-top: 8px;
-  border-top: 1px solid rgba(60, 50, 30, 0.08);
+  border-top: 1px solid var(--sh-hover);
 }
 .cat-hidden-toggle {
   width: 100%;
@@ -1889,10 +2214,10 @@ onBeforeUnmount(() => {
   background: transparent;
   font-size: 12px;
   font-family: inherit;
-  color: #a09a8c;
+  color: var(--sh-ink-3);
   cursor: pointer;
 }
-.cat-hidden-toggle:hover { color: #6f6a5d; }
+.cat-hidden-toggle:hover { color: var(--sh-ink-2); }
 .cat-hidden-caret { transition: transform 0.15s ease; }
 .cat-hidden-caret.open { transform: rotate(90deg); }
 .cat-item-wrap.dim .cat-item { opacity: 0.6; }
@@ -1919,12 +2244,12 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: baseline;
   gap: 10px;
-  color: #3d3a30;
+  color: var(--sh-ink);
 }
 .sh-count {
   font-size: 13px;
   font-weight: 500;
-  color: #9b9583;
+  color: var(--sh-ink-3);
 }
 /* 封面 / 列表 视图切换（紧贴书库标题） */
 .view-toggle {
@@ -1933,7 +2258,7 @@ onBeforeUnmount(() => {
   padding: 2.5px;
   gap: 2px;
   border-radius: 8px;
-  background: rgba(60, 50, 30, 0.08);
+  background: var(--sh-hover);
 }
 .view-toggle button {
   width: 28px;
@@ -1941,17 +2266,17 @@ onBeforeUnmount(() => {
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: #8a8578;
+  color: var(--sh-ink-3);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
 }
-.view-toggle button:hover { color: #3d3a30; }
+.view-toggle button:hover { color: var(--sh-ink); }
 .view-toggle button.on {
-  background: #fff;
-  color: #c25a26;
+  background: var(--sh-surface-2);
+  color: var(--sh-accent);
   box-shadow: 0 1px 3px rgba(60, 45, 20, 0.18);
 }
 
@@ -1970,7 +2295,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
   transition: background 0.12s;
 }
-.bl-row:hover { background: rgba(60, 50, 30, 0.06); }
+.bl-row:hover { background: var(--sh-hover); }
 .bl-cover {
   width: 40px;
   height: 56px;
@@ -1982,7 +2307,7 @@ onBeforeUnmount(() => {
 .bl-title {
   font-size: 14px;
   font-weight: 600;
-  color: #3d3a30;
+  color: var(--sh-ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1990,21 +2315,21 @@ onBeforeUnmount(() => {
 .bl-sub {
   margin-top: 2px;
   font-size: 12.5px;
-  color: #9b9583;
+  color: var(--sh-ink-3);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .bl-cats {
   font-size: 12.5px;
-  color: #8a8578;
+  color: var(--sh-ink-3);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .bl-progress {
   font-size: 12.5px;
-  color: #9b9583;
+  color: var(--sh-ink-3);
   text-align: right;
 }
 .bl-ops {
@@ -2021,13 +2346,13 @@ onBeforeUnmount(() => {
   border: none;
   border-radius: 7px;
   background: transparent;
-  color: #6f6a5d;
+  color: var(--sh-ink-2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
 }
-.bl-ops button:hover { background: rgba(60, 50, 30, 0.1); color: #3d3a30; }
+.bl-ops button:hover { background: rgba(60, 50, 30, 0.1); color: var(--sh-ink); }
 .bl-ops button.danger:hover { background: #e81123; color: #fff; }
 .sh-actions {
   display: flex;
@@ -2041,13 +2366,13 @@ onBeforeUnmount(() => {
   padding: 7px 13px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.65);
-  border: 1px solid rgba(60, 50, 30, 0.12);
-  color: #8a8578;
+  border: 1px solid var(--sh-line);
+  color: var(--sh-ink-3);
   transition: background 0.15s, border-color 0.15s;
 }
 .search-box:focus-within {
-  background: #fff;
-  border-color: rgba(60, 50, 30, 0.3);
+  background: var(--sh-surface-2);
+  border-color: var(--sh-line-strong);
 }
 .search-box input {
   width: 170px;
@@ -2056,16 +2381,16 @@ onBeforeUnmount(() => {
   background: transparent;
   font-size: 13.5px;
   font-family: inherit;
-  color: #3d3a30;
+  color: var(--sh-ink);
 }
-.search-box input::placeholder { color: #a8a18c; }
+.search-box input::placeholder { color: var(--sh-ink-3); }
 
 /* 编辑书名 / 作者：Apple Books 风格居中弹窗 */
 .sheet-mask {
   position: fixed;
   inset: 0;
   z-index: 100;
-  background: rgba(35, 31, 22, 0.3);
+  background: var(--sh-overlay);
   display: flex;
   justify-content: center;
   align-items: center;
@@ -2077,7 +2402,7 @@ onBeforeUnmount(() => {
   max-height: 100%;
   border-radius: 14px;
   overflow: hidden;
-  background: #f2efe7;
+  background: var(--sh-bg);
   box-shadow: 0 18px 48px rgba(40, 32, 18, 0.28);
   display: flex;
   flex-direction: column;
@@ -2088,7 +2413,7 @@ onBeforeUnmount(() => {
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   padding: 14px 18px;
-  border-bottom: 1px solid rgba(60, 50, 30, 0.1);
+  border-bottom: 1px solid var(--sh-line);
 }
 .sheet-nav-btn {
   justify-self: start;
@@ -2096,7 +2421,7 @@ onBeforeUnmount(() => {
   background: transparent;
   font-size: 15px;
   font-family: inherit;
-  color: #8a8578;
+  color: var(--sh-ink-3);
   cursor: pointer;
   padding: 4px 2px;
 }
@@ -2109,7 +2434,7 @@ onBeforeUnmount(() => {
 .sheet-nav-title {
   font-size: 15px;
   font-weight: 600;
-  color: #3d3a30;
+  color: var(--sh-ink);
 }
 .sheet-body {
   flex: 1;
@@ -2122,18 +2447,18 @@ onBeforeUnmount(() => {
 .reader-settings-empty {
   padding: 34px 16px;
   text-align: center;
-  color: #9b9583;
+  color: var(--sh-ink-3);
   font-size: 13px;
 }
 .reader-settings-body { display: grid; gap: 14px; padding: 16px; }
 .reader-settings-section {
   padding: 14px 16px;
   border-radius: 12px;
-  background: #fff;
+  background: var(--sh-surface-2);
 }
 .reader-settings-section h3 {
   margin: 0 0 12px;
-  color: #8a8578;
+  color: var(--sh-ink-3);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -2144,11 +2469,11 @@ onBeforeUnmount(() => {
   min-width: 0;
   height: 36px;
   padding: 0 10px;
-  border: 1px solid rgba(60, 50, 30, 0.16);
+  border: 1px solid var(--sh-line-strong);
   border-radius: 9px;
   outline: none;
-  background: #f8f6f1;
-  color: #3d3a30;
+  background: var(--sh-surface);
+  color: var(--sh-ink);
   font: inherit;
   font-size: 13px;
 }
@@ -2163,14 +2488,14 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .reader-setting-button.secondary {
-  background: rgba(60, 50, 30, 0.1);
-  color: #3d3a30;
+  background: var(--sh-line);
+  color: var(--sh-ink);
 }
 .font-manager-mask {
   position: fixed;
   inset: 0;
   z-index: 160;
-  background: rgba(35, 31, 22, 0.3);
+  background: var(--sh-overlay);
   display: flex;
   justify-content: center;
   align-items: center;
@@ -2191,7 +2516,7 @@ onBeforeUnmount(() => {
   gap: 12px;
   padding: 12px 10px 12px 14px;
   border-radius: 12px;
-  background: #f8f6f1;
+  background: var(--sh-surface);
 }
 .font-preview {
   flex: 1;
@@ -2199,7 +2524,7 @@ onBeforeUnmount(() => {
 }
 .font-preview-name {
   overflow: hidden;
-  color: #2f2b24;
+  color: var(--sh-ink);
   font-size: 17px;
   line-height: 1.35;
   text-overflow: ellipsis;
@@ -2208,7 +2533,7 @@ onBeforeUnmount(() => {
 .font-preview-sample {
   margin-top: 3px;
   overflow: hidden;
-  color: #7c766a;
+  color: var(--sh-ink-2);
   font-size: 13px;
   line-height: 1.35;
   text-overflow: ellipsis;
@@ -2226,17 +2551,17 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .font-manager-item button:hover:not(:disabled) { background: rgba(209, 75, 75, 0.08); }
-.font-manager-item button:disabled { color: #aaa496; cursor: not-allowed; }
+.font-manager-item button:disabled { color: var(--sh-ink-3); cursor: not-allowed; }
 .reader-settings-section .reader-settings-empty { padding: 18px 0 4px; }
 .reader-setting-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   min-height: 42px;
-  color: #3d3a30;
+  color: var(--sh-ink);
   font-size: 14px;
 }
-.reader-setting-row + .reader-setting-row { border-top: 1px solid rgba(60, 50, 30, 0.08); }
+.reader-setting-row + .reader-setting-row { border-top: 1px solid var(--sh-hover); }
 .reader-setting-row.stacked { align-items: flex-start; flex-direction: column; gap: 9px; padding: 8px 0 12px; }
 .reader-stepper { display: flex; align-items: center; gap: 12px; }
 .reader-stepper button {
@@ -2244,8 +2569,8 @@ onBeforeUnmount(() => {
   height: 29px;
   border: none;
   border-radius: 50%;
-  background: rgba(60, 50, 30, 0.09);
-  color: #3d3a30;
+  background: var(--sh-hover);
+  color: var(--sh-ink);
   font: inherit;
   font-size: 17px;
   cursor: pointer;
@@ -2256,7 +2581,7 @@ onBeforeUnmount(() => {
   width: 100%;
   padding: 3px;
   border-radius: 9px;
-  background: rgba(60, 50, 30, 0.08);
+  background: var(--sh-hover);
 }
 .reader-segment.compact { width: auto; }
 .reader-segment button {
@@ -2265,14 +2590,14 @@ onBeforeUnmount(() => {
   border: none;
   border-radius: 7px;
   background: transparent;
-  color: #7c766a;
+  color: var(--sh-ink-2);
   font: inherit;
   font-size: 12.5px;
   cursor: pointer;
 }
 .reader-segment button.on {
-  background: #fff;
-  color: #3d3a30;
+  background: var(--sh-surface-2);
+  color: var(--sh-ink);
   font-weight: 600;
   box-shadow: 0 1px 4px rgba(60, 45, 20, 0.14);
 }
@@ -2285,9 +2610,9 @@ onBeforeUnmount(() => {
   border: 2px solid transparent;
   border-radius: 50%;
   cursor: pointer;
-  box-shadow: inset 0 0 0 1px rgba(60, 50, 30, 0.16), 0 2px 6px rgba(60, 45, 20, 0.12);
+  box-shadow: inset 0 0 0 1px var(--sh-line-strong), 0 2px 6px rgba(60, 45, 20, 0.12);
 }
-.reader-theme-list button.on { border-color: #c25a26; }
+.reader-theme-list button.on { border-color: var(--sh-accent); }
 .reader-theme-list button span {
   position: absolute;
   inset: 0;
@@ -2295,10 +2620,10 @@ onBeforeUnmount(() => {
   height: 9px;
   margin: auto;
   border-radius: 50%;
-  background: #c25a26;
+  background: var(--sh-accent);
 }
 .sheet-card {
-  background: #fff;
+  background: var(--sh-surface-2);
   border-radius: 12px;
   overflow: hidden;
 }
@@ -2309,7 +2634,7 @@ onBeforeUnmount(() => {
   padding: 13px 16px;
 }
 .sheet-row + .sheet-row {
-  box-shadow: inset 0 1px 0 rgba(60, 50, 30, 0.08);
+  box-shadow: inset 0 1px 0 var(--sh-hover);
 }
 .sheet-row.multiline {
   align-items: flex-start;
@@ -2317,10 +2642,10 @@ onBeforeUnmount(() => {
 .sr-label {
   flex: 0 0 44px;
   font-size: 14px;
-  color: #3d3a30;
+  color: var(--sh-ink);
   padding-top: 2px;
 }
-.sr-label-wide { flex: 1; font-size: 14px; color: #3d3a30; }
+.sr-label-wide { flex: 1; font-size: 14px; color: var(--sh-ink); }
 .sheet-row input {
   flex: 1;
   min-width: 0;
@@ -2329,11 +2654,11 @@ onBeforeUnmount(() => {
   background: transparent;
   font-size: 14px;
   font-family: inherit;
-  color: #3d3a30;
+  color: var(--sh-ink);
   padding: 2px 0;
 }
 .sheet-row input::placeholder,
-.sheet-row textarea::placeholder { color: #b3ad9e; }
+.sheet-row textarea::placeholder { color: var(--sh-ink-3); }
 .sheet-row textarea {
   flex: 1;
   min-width: 0;
@@ -2344,7 +2669,7 @@ onBeforeUnmount(() => {
   font-size: 14px;
   font-family: inherit;
   line-height: 1.5;
-  color: #3d3a30;
+  color: var(--sh-ink);
   padding: 0;
   max-height: 160px;
   overflow-y: auto;
@@ -2385,7 +2710,7 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   overflow: hidden;
   cursor: pointer;
-  background: #e4ddcd;
+  background: var(--sh-bg-2);
   box-shadow: 0 4px 14px rgba(60, 45, 20, 0.22);
 }
 .book-edit-cover img {
@@ -2413,7 +2738,7 @@ onBeforeUnmount(() => {
 .book-edit-cover:hover .cover-edit-hint { opacity: 1; }
 .cat-edit-head {
   font-size: 12.5px;
-  color: #8a8578;
+  color: var(--sh-ink-3);
   margin-bottom: 10px;
 }
 .cat-chips {
@@ -2424,7 +2749,7 @@ onBeforeUnmount(() => {
 }
 .cat-edit-empty {
   font-size: 12.5px;
-  color: #b3ad9e;
+  color: var(--sh-ink-3);
 }
 .cat-chip {
   display: inline-flex;
@@ -2432,15 +2757,15 @@ onBeforeUnmount(() => {
   gap: 5px;
   padding: 5px 12px;
   border-radius: 999px;
-  border: 1px solid rgba(60, 50, 30, 0.18);
+  border: 1px solid var(--sh-line-strong);
   background: transparent;
   font-size: 12.5px;
   font-family: inherit;
-  color: #5d584c;
+  color: var(--sh-ink-2);
   cursor: pointer;
   user-select: none;
 }
-.cat-chip:hover { background: rgba(60, 50, 30, 0.06); }
+.cat-chip:hover { background: var(--sh-hover); }
 .cat-chip.on {
   background: rgba(58, 54, 44, 0.92);
   border-color: transparent;
@@ -2452,7 +2777,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 7px;
   padding-top: 10px;
-  border-top: 1px solid rgba(60, 50, 30, 0.08);
+  border-top: 1px solid var(--sh-hover);
 }
 .cat-new-row {
   display: flex;
@@ -2463,15 +2788,15 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 0;
   padding: 8px 11px;
-  border: 1px solid rgba(60, 50, 30, 0.18);
+  border: 1px solid var(--sh-line-strong);
   border-radius: 8px;
-  background: #fff;
+  background: var(--sh-surface-2);
   font-size: 13px;
   font-family: inherit;
-  color: #3d3a30;
+  color: var(--sh-ink);
   outline: none;
 }
-.cat-new-row input:focus { border-color: rgba(60, 50, 30, 0.5); }
+.cat-new-row input:focus { border-color: var(--sh-line-strong); }
 .cat-new-btn {
   padding: 0 16px;
   border-radius: 8px;
@@ -2528,11 +2853,11 @@ onBeforeUnmount(() => {
   height: 34px;
   border: none;
   border-radius: 50%;
-  background: rgba(60, 50, 30, 0.07);
-  color: #5d584c;
+  background: var(--sh-hover);
+  color: var(--sh-ink-2);
   cursor: pointer;
 }
-.btn-icon:hover:not(:disabled) { background: rgba(60, 50, 30, 0.14); }
+.btn-icon:hover:not(:disabled) { background: var(--sh-line); }
 .btn-icon:disabled { opacity: 0.5; cursor: default; }
 .backup-menu {
   position: absolute;
@@ -2541,7 +2866,7 @@ onBeforeUnmount(() => {
   z-index: 120;
   min-width: 168px;
   padding: 5px;
-  background: #fff;
+  background: var(--sh-surface-2);
   border-radius: 10px;
   box-shadow: 0 10px 30px rgba(40, 32, 18, 0.2);
   display: flex;
@@ -2557,12 +2882,12 @@ onBeforeUnmount(() => {
   background: transparent;
   font-size: 13px;
   font-family: inherit;
-  color: #3d3a30;
+  color: var(--sh-ink);
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
 }
-.backup-menu button:hover { background: rgba(60, 50, 30, 0.07); }
+.backup-menu button:hover { background: var(--sh-hover); }
 /* 点菜单外任意处关闭 */
 .pop-anchor {
   position: fixed;
@@ -2576,7 +2901,7 @@ onBeforeUnmount(() => {
 .empty {
   margin-top: 12vh;
   text-align: center;
-  color: #7a7669;
+  color: var(--sh-ink-2);
 }
 .empty-ico {
   width: 72px;
@@ -2585,11 +2910,11 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #a8a18c;
+  color: var(--sh-ink-3);
 }
-.empty-t1 { font-size: 18px; font-weight: 600; margin-bottom: 8px; color: #4b4f57; }
+.empty-t1 { font-size: 18px; font-weight: 600; margin-bottom: 8px; color: var(--sh-ink); }
 .empty-t2 { font-size: 13px; margin-bottom: 8px; }
-.hint { text-align: center; color: #8a8578; padding: 40px; }
+.hint { text-align: center; color: var(--sh-ink-3); padding: 40px; }
 
 .grid {
   display: grid;
@@ -2605,14 +2930,14 @@ onBeforeUnmount(() => {
   aspect-ratio: 5 / 7;
   border-radius: 6px;
   overflow: hidden;
-  box-shadow: 0 2px 8px rgba(60, 50, 30, 0.12);
+  box-shadow: 0 2px 8px var(--sh-line);
   cursor: pointer;
-  background: #c9c2b2;
+  background: var(--sh-bg-2);
   transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
 .book-card:hover .cover-wrap {
   transform: translateY(-3px);
-  box-shadow: 0 8px 20px rgba(60, 50, 30, 0.2);
+  box-shadow: 0 8px 20px var(--sh-line-strong);
 }
 .cover {
   width: 100%;
@@ -2667,7 +2992,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
   transition: background 0.14s, color 0.14s;
 }
-.mask-icon:hover { background: #fff; color: #28241c; }
+.mask-icon:hover { background: var(--sh-surface-2); color: var(--sh-ink); }
 .mask-icon.danger:hover { color: #d14343; }
 .badge {
   position: absolute;
@@ -2678,7 +3003,7 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, 0.82);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
-  color: #3d3a30;
+  color: var(--sh-ink);
   border-radius: 999px;
   padding: 2px 9px;
 }
@@ -2690,7 +3015,7 @@ onBeforeUnmount(() => {
   font-size: 14px;
   font-weight: 600;
   line-height: 1.35;
-  color: #3d3a30;
+  color: var(--sh-ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2698,7 +3023,7 @@ onBeforeUnmount(() => {
 .bk-author {
   margin-top: 3px;
   font-size: 12px;
-  color: #8a8578;
+  color: var(--sh-ink-3);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2727,4 +3052,185 @@ onBeforeUnmount(() => {
   opacity: 0;
   transform: translateX(-50%) translateY(-6px);
 }
+
+/* ---- 批注 / 书签管理 ---- */
+.ann-sheet {
+  width: 640px;
+  max-height: min(780px, calc(100vh - 64px));
+}
+.ann-nav-title {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ann-nav-book {
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.ann-tabs {
+  display: flex;
+  gap: 3px;
+  padding: 2.5px;
+  border-radius: 9px;
+  background: var(--sh-hover);
+}
+.ann-tabs button {
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--sh-ink-3);
+  padding: 5px 14px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.ann-tabs button.on {
+  background: var(--sh-bg);
+  color: var(--sh-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(40, 32, 18, 0.12);
+}
+.ann-body { padding: 12px 16px 24px; }
+.ann-list { display: flex; flex-direction: column; gap: 8px; }
+.ann-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--sh-hover);
+  transition: background 0.15s;
+}
+.ann-row:hover { background: var(--sh-hover); }
+.ann-row-main { flex: 1; min-width: 0; }
+.ann-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 5px;
+  font-size: 12px;
+  color: var(--sh-ink-3);
+}
+.ann-tag {
+  padding: 1px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.ann-tag.highlight { background: rgba(10, 132, 255, 0.12); color: #0a84ff; }
+.ann-tag.excerpt { background: rgba(232, 163, 61, 0.18); color: #b9761a; }
+.ann-tag.bookmark { background: var(--sh-line); color: var(--sh-ink-2); }
+.ann-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+.ann-chapter {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ann-row-text {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--sh-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.ann-row-note {
+  margin-top: 5px;
+  font-size: 12.5px;
+  color: var(--sh-ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.ann-row-ops {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 2px;
+}
+.ann-row-ops button {
+  border: none;
+  background: transparent;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--sh-ink-2);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s, color 0.12s;
+}
+.ann-row-ops button:hover { background: rgba(60, 50, 30, 0.1); color: var(--sh-ink); }
+.ann-row-ops button.danger:hover { background: rgba(232, 17, 35, 0.1); color: #e81123; }
+
+/* 行内编辑 */
+.ann-edit { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+.ann-edit-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sh-ink-3);
+}
+.ann-edit textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 72px;
+  border-radius: 10px;
+  padding: 9px 11px;
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.55;
+  border: 1px solid var(--sh-line-strong);
+  background: var(--sh-surface);
+  color: var(--sh-ink);
+  outline: none;
+}
+.ann-edit textarea:focus {
+  border-color: #0a84ff;
+  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.12);
+}
+.ann-edit-colors { display: flex; gap: 10px; }
+.ann-edit-colors button {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: none;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+  transition: transform 0.12s;
+}
+.ann-edit-colors button:hover { transform: scale(1.12); }
+.ann-edit-colors button.on {
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14), 0 0 0 2px var(--sh-bg), 0 0 0 4px #0a84ff;
+}
+.ann-edit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+.ann-edit-actions button {
+  border: none;
+  border-radius: 9px;
+  padding: 7px 18px;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ann-edit-cancel { background: rgba(60, 50, 30, 0.09); color: var(--sh-ink); }
+.ann-edit-cancel:hover { background: var(--sh-line); }
+.ann-edit-save { background: #0a84ff; color: #fff; }
+.ann-edit-save:hover { filter: brightness(1.08); }
 </style>

@@ -75,7 +75,16 @@ import type {
   ReaderCategory,
   ReaderAnnotation,
   LanSyncStatus,
-  LanSyncOutcome
+  LanSyncOutcome,
+  PlayerBatchLinkResult,
+  PlayerEpisodeLink,
+  PlayerFavorite,
+  PlayerLibraryInput,
+  PlayerMediaItem,
+  PlayerOnlineDetail,
+  PlayerVodHistory,
+  PlayerWatchRecord,
+  ProgressEntry
 } from '@shared/types'
 
 interface MediaQuery {
@@ -91,7 +100,7 @@ interface MediaQuery {
 interface MediaCrud<T, I> {
   list: (q?: MediaQuery) => Promise<T[]>
   get: (id: string) => Promise<T | null>
-  counts: () => Promise<Record<string, number>>
+  counts: (filters?: Pick<MediaQuery, 'category' | 'keyword'>) => Promise<Record<string, number>>
   create: (input: I) => Promise<T>
   update: (input: I) => Promise<T>
   softDelete: (id: string) => Promise<boolean>
@@ -357,6 +366,7 @@ interface MookApi {
     tmdbTest: (token: string, authType: string, proxy: string) => Promise<string>
     bgmTest: (token: string, proxy: string) => Promise<boolean>
     doubanLogin: () => Promise<string | null>
+    doubanClearSession: () => Promise<void>
     doubanTest: (cookies: string, proxy: string) => Promise<boolean>
     doubanSearch: (
       segment: 'mix' | 'book' | 'movie',
@@ -447,6 +457,7 @@ interface MookApi {
     rename: (id: string, name: string) => Promise<boolean>
     toggleHidden: (id: string) => Promise<boolean>
     move: (id: string, parentId: string, beforeId: string | null) => Promise<boolean>
+    setOrder: (id: string, order: number) => Promise<boolean>
     remove: (id: string, mode: TagDeleteMode, replacementName?: string) => Promise<boolean>
     sync: () => Promise<number>
     usage: (type: TagType) => Promise<Record<string, number>>
@@ -528,6 +539,139 @@ interface MookApi {
     cleanEmptyDirs: () => Promise<{ removed: number }>
     purgeDeleted: () => Promise<{ rows: number; tables: number }>
   }
+  player: {
+    open: () => Promise<boolean>
+    focus: () => Promise<boolean>
+    isOpen: () => Promise<boolean>
+    closeWindow: () => Promise<boolean>
+    pickLocal: () => Promise<PlayerMediaItem[]>
+    pickFolder: () => Promise<PlayerMediaItem[]>
+    onlineReady: () => Promise<boolean>
+    onlineSearch: (keyword: string, page: number) => Promise<{
+      results: Array<{ id: string; title: string; cover: string; subtitle: string; extra: string; remark?: string; blurb?: string }>
+      page: number
+      totalPages: number
+    }>
+    onlineDetail: (vodId: string) => Promise<PlayerOnlineDetail>
+    watchList: (vodId: string) => Promise<PlayerWatchRecord[]>
+    watchSave: (
+      vodId: string,
+      title: string,
+      cover: string,
+      sourceName: string,
+      episodeName: string,
+      position: number,
+      duration: number,
+      finished: boolean
+    ) => Promise<void>
+    watchHistory: () => Promise<PlayerVodHistory[]>
+    watchDeleteVod: (vodId: string) => Promise<void>
+    watchClear: () => Promise<void>
+    favoriteList: () => Promise<PlayerFavorite[]>
+    favoriteAdd: (vodId: string, title: string, cover: string) => Promise<void>
+    favoriteRemove: (vodId: string) => Promise<void>
+    libAddMovie: (
+      input: PlayerLibraryInput,
+      mode: 'create' | 'overwrite',
+      targetId?: string
+    ) => Promise<{ movieId: string; mode: 'create' | 'overwrite'; duplicates: Movie[] }>
+    libSearchMovies: (keyword: string) => Promise<Movie[]>
+    libEpisodes: (movieId: string) => Promise<ProgressEntry[]>
+    libCreateEpisode: (movieId: string, title: string) => Promise<ProgressEntry>
+    linkBatch: (
+      vodId: string,
+      sourceName: string,
+      movieId: string,
+      episodeNames: string[]
+    ) => Promise<PlayerBatchLinkResult>
+    linkList: (vodId: string) => Promise<PlayerEpisodeLink[]>
+    linkSave: (
+      vodId: string,
+      sourceName: string,
+      episodeName: string,
+      movieId: string,
+      episodeId: string
+    ) => Promise<void>
+    linkRemove: (vodId: string, sourceName: string, episodeName: string) => Promise<void>
+    linkMarkWatched: (
+      vodId: string,
+      sourceName: string,
+      episodeName: string
+    ) => Promise<boolean>
+    onStateChanged: (cb: (open: boolean) => void) => () => void
+  }
+  mpv: {
+    available: () => Promise<{ available: boolean; hint: string }>
+    start: (
+      file: string,
+      rect: { x: number; y: number; width: number; height: number }
+    ) => Promise<boolean>
+    hostExitFullscreen: (rect: {
+      x: number
+      y: number
+      width: number
+      height: number
+    }) => Promise<void>
+    quit: () => Promise<void>
+    load: (file: string) => Promise<void>
+    play: () => Promise<void>
+    pause: () => Promise<void>
+    toggle: () => Promise<void>
+    stop: () => Promise<void>
+    seek: (seconds: number, mode?: 'absolute' | 'relative') => Promise<void>
+    setVolume: (v01: number) => Promise<void>
+    setSpeed: (rate: number) => Promise<void>
+    setMute: (mute: boolean) => Promise<void>
+    osd: (text: string, durationMs?: number) => Promise<void>
+    controlAttach: (rect: {
+      x: number
+      y: number
+      width: number
+      height: number
+    }) => Promise<void>
+    controlDetach: () => Promise<void>
+    controlRelocate: (rect: {
+      x: number
+      y: number
+      width: number
+      height: number
+    }) => Promise<void>
+    controlEnter: (rect: { x: number; y: number; width: number; height: number }) => Promise<void>
+    controlExit: (rect: { x: number; y: number; width: number; height: number }) => Promise<void>
+    controlVisibility: (hidden: boolean) => Promise<void>
+    controlMouseMove: () => Promise<void>
+    controlPrev: () => Promise<void>
+    controlNext: () => Promise<void>
+    controlExitFullscreen: () => Promise<void>
+    overlayBegin: () => Promise<void>
+    overlayEnd: () => Promise<void>
+    screenshot: (filePath: string) => Promise<void>
+    status: () => Promise<{
+      position: number
+      duration: number
+      paused: boolean
+      volume: number
+      fileName: string
+    }>
+    recentLog: () => Promise<string>
+    getProp: (name: string) => Promise<unknown>
+    onStatus: (cb: (status: unknown) => void) => () => void
+    onEnded: (cb: () => void) => () => void
+    onError: (cb: (message: string) => void) => () => void
+    onLog: (cb: (line: string) => void) => () => void
+    onControlMouseMove: (cb: () => void) => () => void
+    onControlPrev: (cb: () => void) => () => void
+    onControlNext: (cb: () => void) => () => void
+    onControlExitFullscreen: (cb: () => void) => () => void
+    onControlMode: (cb: (mode: 'fullscreen' | 'windowed') => void) => () => void
+  }
+  playerUtil: {
+    showItem: (filePath: string) => Promise<void>
+    copyText: (text: string) => Promise<void>
+    saveScreenshot: (dataUrl: string, defaultName: string) => Promise<string | null>
+    pickScreenshotPath: (defaultName: string) => Promise<string | null>
+    openMpvConfig: () => Promise<boolean>
+  }
   reader: {
     open: () => Promise<boolean>
     focus: () => Promise<boolean>
@@ -542,8 +686,8 @@ interface MookApi {
       title: string,
       author: string
     ) => Promise<ReaderBook | null>
-    openBook: (id: string) => Promise<boolean>
-    bookUrl: (id: string) => Promise<string | null>
+    openBook: (id: string, targetCfi?: string) => Promise<boolean>
+    bookUrl: (id: string, targetCfi?: string) => Promise<string | null>
     backShelf: () => Promise<boolean>
     pickCover: (id: string) => Promise<ReaderBook | null>
     fonts: () => Promise<ReaderFont[]>
@@ -565,6 +709,21 @@ interface MookApi {
       }
     ) => Promise<{ id: string; action: 'added' | 'removed' }>
     removeBookmark: (bookId: string, cfi: string) => Promise<boolean>
+    saveAnnotation: (payload: {
+      bookId: string
+      type: 'highlight' | 'excerpt'
+      value: string
+      color: string
+      note?: string | null
+      chapter?: string | null
+      text?: string | null
+    }) => Promise<ReaderAnnotation>
+    updateAnnotation: (
+      id: string,
+      patch: { type?: string; color?: string | null; note?: string | null }
+    ) => Promise<boolean>
+    removeAnnotation: (id: string) => Promise<boolean>
+    getAnnotation: (id: string) => Promise<ReaderAnnotation | null>
     listCategories: () => Promise<ReaderCategory[]>
     addCategory: (
       name: string

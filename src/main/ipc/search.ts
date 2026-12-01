@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow, ipcMain, session } from 'electron'
 import {
   tmdbTest,
   tmdbSearch,
@@ -38,6 +38,41 @@ function enqueueDoubanImage(task: () => Promise<string | null>): Promise<string 
     if (activeDoubanImageJobs < MAX_DOUBAN_IMAGE_JOBS) run()
     else doubanImageQueue.push(run)
   })
+}
+
+const DOUBAN_ORIGINS = [
+  'https://accounts.douban.com',
+  'https://www.douban.com',
+  'https://m.douban.com',
+  'https://movie.douban.com',
+  'https://book.douban.com'
+]
+
+async function clearDoubanSession(): Promise<void> {
+  const currentSession = session.defaultSession
+  const allCookies = await currentSession.cookies.get({})
+  const doubanCookies = allCookies.filter((cookie) =>
+    (cookie.domain ?? '').replace(/^\./, '').toLowerCase().endsWith('douban.com')
+  )
+
+  await Promise.allSettled(
+    doubanCookies.map((cookie) => {
+      const domain = (cookie.domain ?? 'www.douban.com').replace(/^\./, '')
+      const protocol = cookie.secure ? 'https' : 'http'
+      return currentSession.cookies.remove(
+        `${protocol}://${domain}${cookie.path || '/'}`,
+        cookie.name
+      )
+    })
+  )
+  await Promise.allSettled(
+    DOUBAN_ORIGINS.map((origin) =>
+      currentSession.clearStorageData({
+        origin,
+        storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers', 'cachestorage']
+      })
+    )
+  )
 }
 
 function openDoubanLogin(parent: BrowserWindow | null): Promise<string | null> {
@@ -108,6 +143,7 @@ export function registerSearchIpc(): void {
   ipcMain.handle('search:douban-login', (event) =>
     openDoubanLogin(BrowserWindow.fromWebContents(event.sender))
   )
+  ipcMain.handle('search:douban-clear-session', () => clearDoubanSession())
   ipcMain.handle('search:douban-test', (_e, cookies: string, proxy: string) =>
     doubanTest(cookies, proxy)
   )

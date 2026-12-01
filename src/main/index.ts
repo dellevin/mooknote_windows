@@ -37,7 +37,11 @@ import { registerScreenshotIpc } from './ipc/screenshot'
 import { registerColorPickerIpc } from './ipc/colorPicker'
 import { createBallWindow, registerFloatIpc } from './floatBall'
 import { registerReaderIpc } from './reader/ipcReader'
+import { registerPlayerIpc } from './player/ipcPlayer'
 import { openReaderDatabase } from './reader/db'
+import { openPlayerDatabase } from './player/db'
+import { registerMpvIpc } from './player/ipcMpv'
+import { registerPlayerUtilIpc } from './player/ipcPlayerUtil'
 import { downloadRemoteImage } from './services/onlineSearch'
 import { lanSyncService } from './services/lanSyncService'
 
@@ -263,6 +267,12 @@ function createWindow(): BrowserWindow {
 }
 
 // 单实例：第二次启动时不新开窗口，唤起已有窗口
+// mpv --wid 嵌入的必要条件：Chromium GPU 合成器的 DirectComposition 表面会盖住
+// mpv 挂在窗口 HWND 下的子窗口（表现为有声音无画面）。禁用 GPU 合成、回退 CPU 合成后
+// 原生子窗口才可见。视频解码/渲染已由 mpv 硬解承担，Chromium 侧不再需要 GPU 视频能力。
+// 必须在 app ready 前设置；属进程级开关，会让所有窗口的 UI 合成走 CPU。
+app.commandLine.appendSwitch('disable-gpu-compositing')
+
 const gotSingleLock = app.requestSingleInstanceLock()
 if (!gotSingleLock) {
   app.quit()
@@ -296,6 +306,10 @@ app.whenReady().then(() => {
   registerFloatIpc()
   openReaderDatabase()
   registerReaderIpc()
+  openPlayerDatabase()
+  registerPlayerIpc()
+  registerMpvIpc()
+  registerPlayerUtilIpc()
 
   // 渲染层关窗询问弹窗的决定回传
   ipcMain.on('win:close-decision', (_e, r: { quit?: unknown; remember?: unknown }) => {

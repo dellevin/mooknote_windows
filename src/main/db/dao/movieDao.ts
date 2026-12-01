@@ -195,12 +195,23 @@ class MovieDao {
     tx(id)
   }
 
-  countByStatus(): Record<string, number> {
+  // 按状态分组计数；category/keyword 筛选口径与 list() 保持一致（不含 status，本身要按它分组）
+  countByStatus(filters: { category?: string; keyword?: string } = {}): Record<string, number> {
+    const where: string[] = ['is_deleted = 0']
+    const args: unknown[] = []
+    if (filters.category) {
+      where.push('category = ?')
+      args.push(filters.category)
+    }
+    if (filters.keyword) {
+      where.push('(title LIKE ? OR alternate_titles LIKE ?)')
+      args.push(`%${filters.keyword}%`, `%${filters.keyword}%`)
+    }
     const rows = this.db()
       .prepare(
-        `SELECT status, COUNT(*) AS c FROM movies WHERE is_deleted=0 GROUP BY status`
+        `SELECT status, COUNT(*) AS c FROM movies WHERE ${where.join(' AND ')} GROUP BY status`
       )
-      .all() as { status: string; c: number }[]
+      .all(...args) as { status: string; c: number }[]
     const result: Record<string, number> = {}
     for (const r of rows) result[r.status] = r.c
     return result

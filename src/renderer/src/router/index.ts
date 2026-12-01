@@ -143,6 +143,17 @@ const router = createRouter({
       meta: { bare: true }
     },
     {
+      path: '/player',
+      name: 'player',
+      component: () => import('@/pages/player/PlayerPage.vue'),
+      meta: { bare: true }
+    },
+    {
+      path: '/player-embed',
+      name: 'player-embed',
+      component: () => import('@/pages/player/PlayerPage.vue')
+    },
+    {
       // 主窗口（工具栏）内嵌阅读器：复用同一书架组件，渲染在应用外壳内
       path: '/reader-embed',
       name: 'reader-embed',

@@ -35,11 +35,15 @@ export function createMediaStore(kind: MediaKind) {
     }
 
     async function refresh(): Promise<void> {
-      loading.value = true
+      // 已有数据时静默刷新：不触发 NSpin 遮罩，且一次拉回当前已加载的全部条数，
+      // 避免编辑/删除保存后列表被重置为第一页导致后页条目“消失”、视图闪跳
+      const hadItems = items.value.length > 0
+      if (!hadItems) loading.value = true
       try {
-        const rows = await query(PAGE_SIZE, 0)
+        const limit = Math.max(PAGE_SIZE, items.value.length)
+        const rows = await query(limit, 0)
         items.value = rows
-        hasMore.value = rows.length === PAGE_SIZE
+        hasMore.value = rows.length === limit
       } finally {
         loading.value = false
       }
@@ -58,7 +62,11 @@ export function createMediaStore(kind: MediaKind) {
     }
 
     async function refreshCounts(): Promise<void> {
-      counts.value = await window.mook[kind].counts()
+      // 统计口径跟随当前分类/搜索筛选（不含 status，顶部各状态 tab 本身要显示分组数量）
+      counts.value = await window.mook[kind].counts({
+        category: category.value || undefined,
+        keyword: keyword.value.trim() || undefined
+      })
     }
 
     function setStatus(s: string): void {
@@ -68,6 +76,7 @@ export function createMediaStore(kind: MediaKind) {
     function setCategory(c: string): void {
       category.value = c
       void refresh()
+      void refreshCounts()
     }
     function setSort(m: number): void {
       sortMode.value = m
@@ -77,6 +86,7 @@ export function createMediaStore(kind: MediaKind) {
     function search(kw: string): void {
       keyword.value = kw
       void refresh()
+      void refreshCounts()
     }
 
     return {

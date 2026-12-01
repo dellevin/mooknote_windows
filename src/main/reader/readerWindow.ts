@@ -135,7 +135,11 @@ export const DEFAULT_STYLE: ReaderStyle = {
 }
 
 // 构建某本书的 foliate-js reader.html 地址（独立窗口与主窗口内嵌 iframe 共用）
-export async function buildBookUrl(bookId: string): Promise<string | null> {
+// targetCfi：从批注/书签跳转时指定定位，优先于自动续读位置
+export async function buildBookUrl(
+  bookId: string,
+  targetCfi?: string
+): Promise<string | null> {
   const filePath = getBookFilePath(bookId)
   if (!filePath) return null
 
@@ -156,7 +160,7 @@ export async function buildBookUrl(bookId: string): Promise<string | null> {
     bookId: JSON.stringify(bookId),
     importing: JSON.stringify(false),
     url: JSON.stringify(bookUrl),
-    initialCfi: JSON.stringify(progress?.cfi ?? ''),
+    initialCfi: JSON.stringify(targetCfi || progress?.cfi || ''),
     style: JSON.stringify({
       fontSize: s.fontSize,
       fontId: font?.id ?? '',
@@ -196,10 +200,13 @@ export async function buildBookUrl(bookId: string): Promise<string | null> {
   return `http://127.0.0.1:${port}/reader.html?${params.toString()}`
 }
 
-// 打开某本书：窗口整页切换到 foliate-js reader.html（含书 id 与续读 cfi）
-export async function openBookInWindow(bookId: string): Promise<boolean> {
+// 打开某本书：窗口整页切换到 foliate-js reader.html（含书 id 与定位 cfi）
+export async function openBookInWindow(
+  bookId: string,
+  targetCfi?: string
+): Promise<boolean> {
   const win = openReaderWindow()
-  const url = await buildBookUrl(bookId)
+  const url = await buildBookUrl(bookId, targetCfi)
   if (!url) return false
   await win.loadURL(url)
   return true

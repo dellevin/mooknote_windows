@@ -114,6 +114,7 @@ const themeOverrides = computed(() => {
 const I = {
   home: '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
   film: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/>',
+  player: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/>',
   book: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
   game: '<line x1="6" x2="10" y1="11" y2="11"/><line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258A4 4 0 0 0 17.32 5z"/>',
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
@@ -135,7 +136,7 @@ type NavItem = {
   accent?: string
   raw?: boolean
   moduleIcon?: string | null
-  runningReader?: boolean
+  runningTool?: 'reader' | 'player'
 }
 type NavGroup = { title: string; items: NavItem[] }
 
@@ -146,25 +147,36 @@ const router = useRouter()
 const readerRunning = ref(false)
 // 主窗口内嵌阅读器（工具栏内打开）是否处于当前路由
 const readerEmbedded = computed(() => router.currentRoute.value.path === '/reader-embed')
+// 播放器与阅读器一致：独立窗口和内嵌页面都显示运行入口
+const playerRunning = ref(false)
+const playerEmbedded = computed(() => router.currentRoute.value.path === '/player-embed')
+let stopPlayerStateListener: (() => void) | undefined
+
 async function refreshReaderRunning(): Promise<void> {
   readerRunning.value = await window.mook.reader.isOpen()
 }
-function focusReader(): void {
-  if (readerEmbedded.value) {
-    router.push('/reader-embed')
-    return
-  }
-  void window.mook.reader.focus()
+async function refreshPlayerRunning(): Promise<void> {
+  playerRunning.value = await window.mook.player.isOpen()
 }
-function killReader(e: MouseEvent): void {
-  e.stopPropagation()
-  e.preventDefault()
-  if (readerEmbedded.value) {
-    // 内嵌模式：× 退出阅读器，回到工具栏
-    router.push('/tools')
+function focusRunningTool(tool: 'reader' | 'player'): void {
+  if (tool === 'reader') {
+    if (readerEmbedded.value) void router.push('/reader-embed')
+    else void window.mook.reader.focus()
     return
   }
-  void window.mook.reader.closeWindow()
+  if (playerEmbedded.value) void router.push('/player-embed')
+  else void window.mook.player.focus()
+}
+function killRunningTool(tool: 'reader' | 'player', event: MouseEvent): void {
+  event.stopPropagation()
+  event.preventDefault()
+  if (tool === 'reader') {
+    if (readerEmbedded.value) void router.push('/tools')
+    else void window.mook.reader.closeWindow()
+    return
+  }
+  if (playerEmbedded.value) void router.push('/tools')
+  else void window.mook.player.closeWindow()
 }
 
 async function loadCustomModules(): Promise<void> {
@@ -234,7 +246,16 @@ const navGroups = computed<NavGroup[]>(() =>
               to: readerEmbedded.value ? '/reader-embed' : '/reader-running',
               icon: I.book,
               accent: '#16a34a',
-              runningReader: true
+              runningTool: 'reader' as const
+            }]
+          : []),
+        ...(playerRunning.value || playerEmbedded.value
+          ? [{
+              label: '播放器',
+              to: playerEmbedded.value ? '/player-embed' : '/player-running',
+              icon: I.player,
+              accent: '#5368eb',
+              runningTool: 'player' as const
             }]
           : []),
         { label: '设置', to: '/settings', icon: I.gear }
@@ -344,8 +365,11 @@ onMounted(async () => {
   const shell = await window.mook.window.shellInfo()
   material.value = shell.material
   window.addEventListener('custom-modules-changed', onModulesChanged)
-  await refreshReaderRunning()
+  await Promise.all([refreshReaderRunning(), refreshPlayerRunning()])
   window.mook.reader.onStateChanged((open: boolean) => (readerRunning.value = open))
+  stopPlayerStateListener = window.mook.player.onStateChanged(
+    (open: boolean) => (playerRunning.value = open)
+  )
   window.mook.window.onMaximizedChange((v) => (isMaximized.value = v))
   window.mook.window.onCloseQuery(() => {
     closeRemember.value = false
@@ -355,6 +379,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('custom-modules-changed', onModulesChanged)
+  stopPlayerStateListener?.()
 })
 
 // 侧边栏可拖拽调宽（130–320px），记住宽度
@@ -452,13 +477,14 @@ function onRailPointerUp(): void {
                 >
                   <div v-if="gi > 0" class="rail-divider"></div>
                   <div v-if="group.title" class="nav-group-title">{{ group.title }}</div>
-                  <template v-for="item in group.items" :key="item.to">
+                  <template v-for="item in group.items">
                   <button
-                    v-if="item.runningReader && item.to === '/reader-running'"
+                    v-if="item.runningTool && item.to.endsWith('-running')"
+                    :key="item.to"
                     type="button"
                     class="rail-item rail-item-running"
-                    title="点击切换到阅读器"
-                    @click="focusReader"
+                    :title="`点击切换到${item.label}`"
+                    @click="focusRunningTool(item.runningTool)"
                   >
                     <svg
                       class="rail-icon"
@@ -471,7 +497,11 @@ function onRailPointerUp(): void {
                       v-html="item.icon"
                     />
                     <span class="rail-label">{{ item.label }}</span>
-                    <span class="rail-running-close" title="关闭阅读器" @click="killReader">
+                    <span
+                      class="rail-running-close"
+                      :title="`关闭${item.label}`"
+                      @click="killRunningTool(item.runningTool, $event)"
+                    >
                       <svg viewBox="0 0 24 24" width="13" height="13" fill="none"
                         stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
                         <path d="M18 6 6 18M6 6l12 12" />
@@ -480,9 +510,10 @@ function onRailPointerUp(): void {
                   </button>
                   <router-link
                     v-else
+                    :key="item.to"
                     :to="item.to"
                     class="rail-item"
-                    :class="{ 'rail-item-running': item.runningReader }"
+                    :class="{ 'rail-item-running': !!item.runningTool }"
                     exact-active-class="active"
                   >
                     <ModuleIcon
@@ -504,10 +535,10 @@ function onRailPointerUp(): void {
                     />
                     <span class="rail-label">{{ item.label }}</span>
                     <span
-                      v-if="item.runningReader"
+                      v-if="item.runningTool"
                       class="rail-running-close"
-                      title="退出内嵌阅读器"
-                      @click.prevent="killReader($event)"
+                      :title="`退出内嵌${item.label}`"
+                      @click="killRunningTool(item.runningTool, $event)"
                     >
                       <svg viewBox="0 0 24 24" width="13" height="13" fill="none"
                         stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
@@ -555,7 +586,7 @@ function onRailPointerUp(): void {
           </transition>
 
           <!-- 编辑资料弹窗 -->
-          <NModal :show="editOpen" :auto-focus="false" @update:show="(v: boolean) => { if (!v) cancelEditProfile() }">
+          <NModal :show="editOpen" :auto-focus="false" @update:show="(v) => { if (!v) cancelEditProfile() }">
             <div class="profile-edit-dlg">
               <div class="ped-head">
                 <span class="ped-title">编辑资料</span>

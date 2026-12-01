@@ -21,6 +21,9 @@ import MovieDetailModal from '@/components/MovieDetailModal.vue'
 import BookDetailModal from '@/components/book/BookDetailModal.vue'
 import GameDetailModal from '@/components/game/GameDetailModal.vue'
 import PersonDetailModal from '@/components/people/PersonDetailModal.vue'
+import MovieFormModal from '@/components/MovieFormModal.vue'
+import BookFormModal from '@/components/book/BookFormModal.vue'
+import GameFormModal from '@/components/game/GameFormModal.vue'
 import { toImgUrl, remoteImg } from '@/utils/image'
 import type { MediaKind } from '@shared/types'
 
@@ -181,6 +184,22 @@ function openWork(kind: MediaKind, id: string): void {
 }
 function onDetailChanged(): void {
   // 详情内删除/编辑后无需刷新搜索结果外的状态，结果列表下次输入时重建
+}
+
+// 编辑表单：详情弹窗的 edit 事件在此承接（与 TagsPage 同一模式）
+const formShow = ref(false)
+const formEditId = ref<string | null>(null)
+const movieFormRef = ref<InstanceType<typeof MovieFormModal> | null>(null)
+const bookFormRef = ref<InstanceType<typeof BookFormModal> | null>(null)
+const gameFormRef = ref<InstanceType<typeof GameFormModal> | null>(null)
+
+function openEdit(id: string): void {
+  detailShow.value = false
+  formEditId.value = id
+  formShow.value = true
+  if (detailEntity.value === 'movie') void movieFormRef.value?.hydrate()
+  else if (detailEntity.value === 'book') void bookFormRef.value?.hydrate()
+  else if (detailEntity.value === 'game') void gameFormRef.value?.hydrate()
 }
 
 // ── 增强搜索：影视 / 书籍 ──
@@ -599,18 +618,21 @@ watch(show, (visible) => {
     v-if="detailEntity === 'movie'"
     v-model:show="detailShow"
     :id="detailId"
+    @edit="openEdit"
     @changed="onDetailChanged"
   />
   <BookDetailModal
     v-else-if="detailEntity === 'book'"
     v-model:show="detailShow"
     :id="detailId"
+    @edit="openEdit"
     @changed="onDetailChanged"
   />
   <GameDetailModal
     v-else-if="detailEntity === 'game'"
     v-model:show="detailShow"
     :id="detailId"
+    @edit="openEdit"
     @changed="onDetailChanged"
   />
   <PersonDetailModal
@@ -619,6 +641,26 @@ watch(show, (visible) => {
     :id="detailId"
     @open-work="openWork"
     @changed="onDetailChanged"
+  />
+
+  <!-- 编辑表单：v-if 跟随 detailEntity，保证 openEdit 时组件已挂载、ref 可用 -->
+  <MovieFormModal
+    v-if="detailEntity === 'movie'"
+    ref="movieFormRef"
+    v-model:show="formShow"
+    :edit-id="formEditId"
+  />
+  <BookFormModal
+    v-else-if="detailEntity === 'book'"
+    ref="bookFormRef"
+    v-model:show="formShow"
+    :edit-id="formEditId"
+  />
+  <GameFormModal
+    v-else-if="detailEntity === 'game'"
+    ref="gameFormRef"
+    v-model:show="formShow"
+    :edit-id="formEditId"
   />
 </template>
 

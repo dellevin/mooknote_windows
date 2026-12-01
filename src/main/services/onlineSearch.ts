@@ -7,6 +7,7 @@ import type {
   DoubanDetail,
   DoubanMediaType,
   DoubanSearchItem,
+  PlayerOnlineInfo,
   TmdbCastPerson,
   TmdbCredits,
   TmdbDetail,
@@ -766,6 +767,8 @@ export interface VipSearchItem {
   cover: string
   subtitle: string
   extra: string
+  remark?: string
+  blurb?: string
   raw: Record<string, unknown>
 }
 
@@ -773,6 +776,69 @@ export interface VipSearchResult {
   results: VipSearchItem[]
   page: number
   totalPages: number
+}
+
+export interface VipPlaySource {
+  name: string
+  episodes: Array<{ name: string; url: string }>
+}
+
+export async function vipMoviePlayInfo(vodId: string): Promise<{
+  title: string
+  info: PlayerOnlineInfo
+  sources: VipPlaySource[]
+}> {
+  applyProxy('')
+  const token = prefs.get('movieSearchToken', '')
+  if (!token) throw new SearchAuthError('未配置增强搜索 Token')
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 15000)
+  try {
+    const resp = await fetch(
+      `${VIP_BASE_URL}/api/movie/detail/plus?vodId=${encodeURIComponent(vodId)}&token=${encodeURIComponent(token)}`,
+      { signal: ctrl.signal }
+    )
+    const payload = (await resp.json()) as { code?: number; msg?: string; data?: Record<string, unknown> }
+    if (payload.code !== 0 || !payload.data) {
+      throw new SearchNetworkError(payload.msg || '无法获取播放信息')
+    }
+    const data = payload.data
+    const str = (k: string): string =>
+      typeof data[k] === 'string' ? (data[k] as string) : ''
+    const names = String(data['vod_play_from'] ?? '').split('$$$')
+    const groups = String(data['vod_play_url'] ?? '').split('$$$')
+    const sources: VipPlaySource[] = names.map((name, index) => ({
+      name: name.trim() || `线路 ${index + 1}`,
+      episodes: (groups[index] ?? '')
+        .split('#')
+        .map((item) => {
+          const split = item.indexOf('$')
+          return split < 0
+            ? { name: '', url: '' }
+            : { name: item.slice(0, split).trim(), url: item.slice(split + 1).trim() }
+        })
+        .filter((item) => item.name && /^https?:\/\//i.test(item.url))
+    })).filter((source) => source.episodes.length > 0)
+    return {
+      title: String(data['vod_name'] ?? ''),
+      info: {
+        cover: normalizeVipCover(data['vod_pic']),
+        year: str('vod_year'),
+        area: str('vod_area'),
+        className: str('vod_class'),
+        director: str('vod_director'),
+        actor: str('vod_actor'),
+        remark: str('vod_remarks'),
+        pubdate: str('vod_pubdate'),
+        duration: str('vod_duration'),
+        rating: str('vod_score'),
+        intro: (str('vod_content') || str('vod_blurb')).replace(/<[^>]*>/g, '').trim()
+      },
+      sources
+    }
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 function normalizeVipCover(p: unknown): string {
@@ -832,6 +898,8 @@ export async function vipSearch(
         cover: normalizeVipCover(o['vod_pic']),
         subtitle: [str('vod_year'), str('vod_area'), str('type_name')].filter(Boolean).join(' · '),
         extra: str('vod_director') || str('vod_class'),
+        remark: str('vod_remarks'),
+        blurb: str('vod_blurb'),
         raw: o
       }
     }

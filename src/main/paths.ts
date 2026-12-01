@@ -43,3 +43,8 @@ export function readerCoversDir(): string {
 export function readerFontsDir(): string {
   return path.join(dataRoot, 'reader-fonts')
 }
+
+// 播放器：独立数据库（在线影视观看历史），与主库 mooknote.db 完全分离
+export function playerDbPath(): string {
+  return path.join(dataRoot, 'player.db')
+}

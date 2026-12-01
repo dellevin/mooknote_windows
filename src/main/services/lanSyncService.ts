@@ -17,6 +17,8 @@ const SYNC_PORT = 45875
 const ENABLED_KEY = 'lan_sync_enabled'
 const TOKENS_KEY = 'lan_sync_peer_tokens'
 const BASELINES_KEY = 'lan_sync_baselines'
+const DEVICE_NAME_KEY = 'lan_sync_device_name'
+const DEVICE_NAME_PREFIXES = ['青岚', '星河', '松风', '云雀', '月白', '海盐', '暖橙', '雨燕']
 const AUXILIARY_RENDERER_ROUTES = new Set([
   '/ocr-capture',
   '/screenshot-capture',
@@ -24,7 +26,8 @@ const AUXILIARY_RENDERER_ROUTES = new Set([
   '/color-picker',
   '/float-ball',
   '/float-panel',
-  '/reader'
+  '/reader',
+  '/player'
 ])
 
 export interface LanPeerInfo {
@@ -112,6 +115,7 @@ class LanSyncService {
   private conflicts = new Set<string>()
   private tokens = stringMap(TOKENS_KEY)
   private baselines = stringMap(BASELINES_KEY)
+  private deviceName = ''
   private busy = false
   private error = ''
 
@@ -120,7 +124,7 @@ class LanSyncService {
       enabled: prefs.get(ENABLED_KEY, false),
       running: this.server !== null && this.socket !== null,
       busy: this.busy,
-      deviceName: os.hostname() || 'Windows 设备',
+      deviceName: this.ensureDeviceName(),
       error: this.error,
       peers: [...this.peers.values()]
         .filter((peer) => Date.now() - peer.lastSeen < 15000)
@@ -133,7 +137,21 @@ class LanSyncService {
     }
   }
 
+  private ensureDeviceName(): string {
+    if (this.deviceName) return this.deviceName
+    const saved = prefs.get(DEVICE_NAME_KEY, '').trim()
+    if (saved) {
+      this.deviceName = saved
+      return saved
+    }
+    const prefix = DEVICE_NAME_PREFIXES[crypto.randomInt(0, DEVICE_NAME_PREFIXES.length)]
+    this.deviceName = `${prefix} ${crypto.randomInt(1000, 10000)}`
+    prefs.set(DEVICE_NAME_KEY, this.deviceName)
+    return this.deviceName
+  }
+
   async initialize(): Promise<void> {
+    this.ensureDeviceName()
     if (prefs.get(ENABLED_KEY, false)) await this.start()
   }
 
@@ -189,7 +207,7 @@ class LanSyncService {
     try {
       const result = await this.requestJson(peer, 'POST', '/pair', false, {
         deviceId: clientId(),
-        deviceName: os.hostname(),
+        deviceName: this.ensureDeviceName(),
         tokenForPeer: token
       })
       if (typeof result.token !== 'string' || !result.token) throw new Error('配对失败')
@@ -331,7 +349,7 @@ class LanSyncService {
       if (route === '/discover' && req.method === 'GET') {
         return this.sendJson(res, 200, {
           id: clientId(),
-          name: os.hostname() || 'Windows 设备',
+          name: this.ensureDeviceName(),
           platform: 'windows',
           signature: signature()
         })
@@ -350,7 +368,7 @@ class LanSyncService {
       const token = String(req.headers['x-mooknote-token'] || '')
       if (!caller || this.tokens[caller] !== token) return this.sendJson(res, 401, { error: '设备未配对' })
       if (route === '/info' && req.method === 'GET') {
-        return this.sendJson(res, 200, { id: clientId(), name: os.hostname(), platform: 'windows', signature: signature() })
+        return this.sendJson(res, 200, { id: clientId(), name: this.ensureDeviceName(), platform: 'windows', signature: signature() })
       }
       if (route === '/images' && req.method === 'GET') {
         return this.sendJson(res, 200, { images: imageInventory() })
@@ -403,7 +421,7 @@ class LanSyncService {
     const address = this.server.address()
     if (!address || typeof address === 'string') return
     const message = Buffer.from(JSON.stringify({
-      type: 'mooknote-lan-v1', id: clientId(), name: os.hostname() || 'Windows 设备',
+      type: 'mooknote-lan-v1', id: clientId(), name: this.ensureDeviceName(),
       platform: 'windows', port: address.port, signature: signature()
     }))
     this.socket.send(message, DISCOVERY_PORT, '255.255.255.255')

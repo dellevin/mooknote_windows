@@ -830,6 +830,103 @@ export interface EngineScanResult {
   engines: Record<LocalOcrEngineId, DiscoveredEngine>
 }
 
+export interface PlayerMediaItem {
+  id: string
+  title: string
+  subtitle: string
+  url: string
+  kind: 'local' | 'online'
+}
+
+export interface PlayerEpisode {
+  name: string
+  url: string
+}
+
+export interface PlayerOnlineInfo {
+  cover: string
+  year: string
+  area: string
+  className: string
+  director: string
+  actor: string
+  remark: string
+  pubdate: string
+  duration: string
+  rating: string
+  intro: string
+}
+
+// 在线影视单集观看记录（player_watch_history）
+export interface PlayerWatchRecord {
+  sourceName: string
+  episodeName: string
+  position: number
+  duration: number
+  finished: boolean
+  updatedAt: string
+}
+
+// 观看历史管理界面：按影视聚合的摘要
+export interface PlayerVodHistory {
+  vodId: string
+  title: string
+  cover: string
+  episodeCount: number
+  finishedCount: number
+  lastEpisodeName: string
+  lastPosition: number
+  lastDuration: number
+  lastFinished: boolean
+  lastAt: string
+}
+
+// 在线影视收藏（player_favorites）
+export interface PlayerFavorite {
+  vodId: string
+  title: string
+  cover: string
+  createdAt: string
+}
+
+// 在线详情一键入库的负载（由渲染层从 PlayerOnlineDetail 组装）
+export interface PlayerLibraryInput {
+  vodId: string
+  title: string
+  cover: string
+  year: string
+  directors: string
+  actors: string
+  genres: string
+  pubdate: string
+  durationText: string
+  rating: string
+  summary: string
+}
+
+// 在线单集 → 主库 movie_episode 的关联
+export interface PlayerEpisodeLink {
+  vodId: string
+  sourceName: string
+  episodeName: string
+  movieId: string
+  episodeId: string
+  updatedAt: string
+}
+
+// 一键关联整条线路的结果
+export interface PlayerBatchLinkResult {
+  linked: number // 关联到主库已有剧集的数量
+  created: number // 主库自动新建的剧集数量
+  skipped: number // 已存在关联而跳过的数量
+}
+
+export interface PlayerOnlineDetail {
+  title: string
+  info: PlayerOnlineInfo
+  sources: Array<{ name: string; episodes: PlayerEpisode[] }>
+}
+
 // ---- 电子书阅读器（独立 reader.db） ----
 export interface ReaderBook {
   id: string
@@ -881,5 +978,6 @@ export interface ReaderAnnotation {
   color: string | null
   note: string | null
   chapter: string | null
+  text: string
   createdAt: number
 }

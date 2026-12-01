@@ -83,7 +83,8 @@ class StatsDao {
     }
   }
 
-  // mode: 0 = 创建日期，1 = 消费日期（影视观看 / 书籍开始阅读 / 游戏通关记录）
+  // mode: 0 = 创建日期，1 = 消费日期（影视观看 / 书籍开始阅读 / 游戏购买日期；
+  // 通关表 game_completions 保留读取以兼容历史/同步数据，Windows 端已无录入入口）
   calendar(mode: 0 | 1): CalendarEntry[] {
     const db = this.db()
     const out: CalendarEntry[] = []
@@ -156,6 +157,23 @@ class StatsDao {
     }
 
     if (mode === 1) {
+      // 游戏主记录：已录通关记录的走下方通关表；未录通关的按购买日期入历
+      const gameRows = db
+        .prepare(
+          `SELECT id,title,cover_path AS cover,status,rating,purchase_date AS d
+             FROM games
+            WHERE is_deleted=0 AND purchase_date IS NOT NULL
+              AND id NOT IN (
+                SELECT DISTINCT game_id FROM game_completions
+                 WHERE is_deleted=0 AND completion_date IS NOT NULL
+              )`
+        )
+        .all() as (CoverRow & { status: string; rating: number | null; d: string })[]
+      for (const r of gameRows) {
+        if (!r.d) continue
+        pushEntry('game', r.id, r.title, r.cover, r.status, r.rating, r.d)
+      }
+
       // 游戏：通关记录（一个游戏可能多次通关）
       const compRows = db
         .prepare(

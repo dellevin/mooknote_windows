@@ -8,12 +8,13 @@ import type { OcrLine, PickedColor } from '@shared/types'
 const router = useRouter()
 // 阅读器打开方式：embed=主窗口工具栏内嵌；window=独立窗口
 const readerEmbed = ref(true)
+const playerEmbed = ref(true)
 
 function closeResult(): void {
   resultKind.value = ''
 }
 
-const busy = ref<'' | 'ocr' | 'shot' | 'color' | 'reader'>('')
+const busy = ref<'' | 'ocr' | 'shot' | 'color' | 'reader' | 'player'>('')
 const resultKind = ref<'' | 'ocr' | 'color'>('')
 const lines = ref<OcrLine[]>([])
 const errorMsg = ref('')
@@ -67,6 +68,9 @@ function onHideToggle(key: string, v: boolean): void {
 }
 function onReaderEmbedToggle(v: boolean): void {
   void window.mook.prefs.set('readerEmbed', v)
+}
+function onPlayerEmbedToggle(v: boolean): void {
+  void window.mook.prefs.set('playerEmbed', v)
 }
 
 const resultText = computed(() => lines.value.map((l) => l.text).join('\n'))
@@ -141,6 +145,20 @@ async function openReader(): Promise<void> {
   }
 }
 
+async function openPlayer(): Promise<void> {
+  if (busy.value) return
+  if (playerEmbed.value) {
+    router.push('/player-embed')
+    return
+  }
+  busy.value = 'player'
+  try {
+    await window.mook.player.open()
+  } finally {
+    busy.value = ''
+  }
+}
+
 async function copyText(text: string): Promise<void> {
   const { ok } = await window.mook.ocr.copyText(text)
   showToast(ok ? '复制成功' : '复制失败')
@@ -210,6 +228,7 @@ onMounted(async () => {
   await bindHide('hideMainOnShot', hideShot)
   await bindHide('hideMainOnColor', hideColor)
   readerEmbed.value = (await window.mook.prefs.get<boolean>('readerEmbed', true)) !== false
+  playerEmbed.value = (await window.mook.prefs.get<boolean>('playerEmbed', true)) !== false
   await loadColorHistory()
   try {
     const cfg = await window.mook.ocr.cloudConfig()
@@ -240,9 +259,32 @@ onMounted(async () => {
           </span>
         </button>
         <label class="tc-opt" @click.stop>
-          <span>在工具栏内打开（关闭则新开窗口）</span>
+          <span>在工具栏内打开</span>
           <span class="switch">
             <input type="checkbox" v-model="readerEmbed" @change="onReaderEmbedToggle(readerEmbed)" />
+            <span class="track"></span>
+          </span>
+        </label>
+      </div>
+
+      <div class="tool-card" :class="{ disabled: !!busy }">
+        <button class="tc-main" :disabled="!!busy" @click="openPlayer">
+          <span class="tc-icon">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+              stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="5" width="18" height="14" rx="2" />
+              <path d="m10 9 5 3-5 3z" />
+            </svg>
+          </span>
+          <span class="tc-text">
+            <span class="tc-name">播放器</span>
+            <span class="tc-desc">{{ playerEmbed ? '在工具栏内播放本地与在线影视' : busy === 'player' ? '正在打开…' : '在新窗口中播放视频与 M3U8' }}</span>
+          </span>
+        </button>
+        <label class="tc-opt" @click.stop>
+          <span>在工具栏内打开</span>
+          <span class="switch">
+            <input type="checkbox" v-model="playerEmbed" @change="onPlayerEmbedToggle(playerEmbed)" />
             <span class="track"></span>
           </span>
         </label>

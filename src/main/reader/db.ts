@@ -71,6 +71,11 @@ function migrate(database: Database): void {
   if (!cols.some((c) => c.name === 'hidden')) {
     database.exec('ALTER TABLE reader_categories ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0')
   }
+  // 高亮/摘抄的选中原文（书签继续用 note 存页面摘要，互不干扰）
+  const annCols = database.prepare('PRAGMA table_info(reader_annotations)').all() as Array<{ name: string }>
+  if (!annCols.some((c) => c.name === 'text')) {
+    database.exec("ALTER TABLE reader_annotations ADD COLUMN text TEXT NOT NULL DEFAULT ''")
+  }
 }
 
 export function getReaderDb(): Database {

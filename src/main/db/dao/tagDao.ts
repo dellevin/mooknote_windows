@@ -59,6 +59,11 @@ class TagDao {
     const trimmed = name.trim()
     const existing = this.findByName(trimmed, type)
     if (existing) return rowToTag(existing)
+    const db = this.db()
+    // 新增标签默认置顶：同类型根标签整体后移一位，新标签占 sort_order=0
+    db.prepare(
+      `UPDATE tags SET sort_order = sort_order + 1 WHERE type = ? AND COALESCE(parent_id, '') = ''`
+    ).run(type)
     const row: TagRow = {
       id: randomUUID(),
       name: trimmed,
@@ -68,12 +73,10 @@ class TagDao {
       parent_id: '',
       sort_order: 0
     }
-    this.db()
-      .prepare(
-        `INSERT INTO tags (id,name,type,created_at,is_hidden,parent_id,sort_order)
-         VALUES (@id,@name,@type,@created_at,@is_hidden,@parent_id,@sort_order)`
-      )
-      .run(row)
+    db.prepare(
+      `INSERT INTO tags (id,name,type,created_at,is_hidden,parent_id,sort_order)
+       VALUES (@id,@name,@type,@created_at,@is_hidden,@parent_id,@sort_order)`
+    ).run(row)
     return rowToTag(row)
   }
 
@@ -126,6 +129,26 @@ class TagDao {
       ids.forEach((sid, i) => stmt.run(i, sid))
       // 换了父级：旧父级的 sort_order 压紧
       if (oldParentId !== parentId) renormalize(oldParentId)
+    })
+    txn()
+  }
+
+  // 编辑弹窗：把标签移动到同层级指定序号（1-based），越界自动夹取，兄弟节点重新编号
+  setOrder(id: string, order: number): void {
+    const db = this.db()
+    const tag = db.prepare('SELECT * FROM tags WHERE id = ?').get(id) as TagRow | undefined
+    if (!tag) return
+    const parentId = tag.parent_id ?? ''
+    const txn = db.transaction(() => {
+      const rows = db
+        .prepare('SELECT id FROM tags WHERE type = ? AND parent_id = ? ORDER BY sort_order, name')
+        .all(tag.type, parentId) as { id: string }[]
+      const ids = rows.map((r) => r.id).filter((sid) => sid !== id)
+      const total = ids.length + 1
+      const clamped = Math.min(Math.max(1, Math.trunc(order) || 1), total)
+      ids.splice(clamped - 1, 0, id)
+      const stmt = db.prepare('UPDATE tags SET sort_order = ? WHERE id = ?')
+      ids.forEach((sid, i) => stmt.run(i, sid))
     })
     txn()
   }

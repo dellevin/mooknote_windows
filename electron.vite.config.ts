@@ -22,6 +22,10 @@ export default defineConfig({
     plugins: [vue()],
     build: {
       rollupOptions: {
+        input: {
+          index: resolve('src/renderer/index.html'),
+          mpvControl: resolve('src/renderer/mpv-control.html')
+        },
         output: {
           manualChunks: {
             framework: ['vue', 'vue-router', 'pinia'],

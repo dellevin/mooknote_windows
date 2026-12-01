@@ -12,7 +12,9 @@ import type { MovieInput } from '../../shared/types'
 export function registerMovieIpc(): void {
   ipcMain.handle('movie:list', (_e, q: MovieQuery) => movieDao.list(q))
   ipcMain.handle('movie:get', (_e, id: string) => movieDao.getById(id))
-  ipcMain.handle('movie:counts', () => movieDao.countByStatus())
+  ipcMain.handle('movie:counts', (_e, filters?: { category?: string; keyword?: string }) =>
+    movieDao.countByStatus(filters)
+  )
   ipcMain.handle('movie:metadata', () => movieDao.allMetadata())
 
   ipcMain.handle('movie:create', (_e, input: MovieInput) => movieDao.insert(input))

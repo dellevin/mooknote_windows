@@ -436,9 +436,10 @@ async function testDouban(): Promise<void> {
 }
 
 async function clearDouban(): Promise<void> {
+  await window.mook.search.doubanClearSession()
   doubanCookies.value = ''
   await window.mook.prefs.set('doubanCookies', '')
-  message.success('已清除豆瓣登录信息')
+  message.success('已清除豆瓣登录信息，可重新登录其他账号')
 }
 
 // ── 增强搜索（VIP 服务，prefs 键与 App 版一致） ──
@@ -1632,45 +1633,63 @@ onUnmounted(() => {
             这不是备份功能。同一局域网内可加入多台设备，应用运行时会自动互通数据，数据不会上传到互联网。
           </p>
 
-          <div v-if="lanStatus.enabled" class="lan-local">
-            <div>
-              <strong>{{ lanStatus.deviceName }}</strong>
-              <span>Windows · 本机</span>
+          <template v-if="lanStatus.enabled">
+            <div class="lan-section-title">
+              <span>本机信息</span>
+              <NTag size="small" :type="lanStatus.running ? 'success' : 'default'" :bordered="false">
+                {{ lanStatus.running ? '可被发现' : '未运行' }}
+              </NTag>
             </div>
-            <span>多设备同步已开启</span>
-          </div>
-
-          <div v-if="lanStatus.enabled && !lanStatus.running" class="lan-error">
-            同步服务启动失败，请检查 Windows 防火墙。{{ lanStatus.error }}
-          </div>
-          <div v-else-if="lanStatus.enabled && !lanStatus.peers.length" class="lan-empty">
-            暂未发现其他设备，请在 Android 设备上打开“云备份 → 局域网同步”。
-          </div>
-
-          <div v-if="lanStatus.enabled" class="lan-peers">
-            <div v-for="peer in lanStatus.peers" :key="peer.id" class="lan-peer">
-              <div class="lan-peer-main">
+            <div class="lan-local">
+              <div class="lan-device-main">
+                <span class="lan-device-icon">W</span>
                 <div>
-                  <strong>{{ peer.name }}</strong>
-                  <span>{{ peer.platform.toLowerCase().includes('windows') ? 'Windows' : 'Android' }} · {{ peer.paired ? '同步中' : '未加入' }}</span>
+                  <strong>{{ lanStatus.deviceName }}</strong>
+                  <span>Windows · 本机</span>
                 </div>
-                <NSpace :size="8">
-                  <NButton v-if="!peer.paired" size="small" @click="pairLanPeer(peer)">加入同步</NButton>
-                  <template v-else>
-                    <NButton size="small" :loading="lanStatus.busy" @click="syncLanPeer(peer)">立即同步</NButton>
-                    <NButton size="small" quaternary @click="forgetLanPeer(peer)">退出同步</NButton>
-                  </template>
-                </NSpace>
-              </div>
-              <div v-if="peer.conflict" class="lan-conflict">
-                <p>两台设备的数据都发生了变化，请选择要保留哪台设备的数据。</p>
-                <NSpace :size="8">
-                  <NButton size="small" @click="resolveLanConflict(peer, true)">使用本机数据</NButton>
-                  <NButton size="small" type="primary" @click="resolveLanConflict(peer, false)">使用对方数据</NButton>
-                </NSpace>
               </div>
             </div>
-          </div>
+
+            <div v-if="!lanStatus.running" class="lan-error">
+              同步服务启动失败，请检查 Windows 防火墙。{{ lanStatus.error }}
+            </div>
+
+            <div class="lan-section-title lan-device-title">
+              <span>局域网设备</span>
+              <small>{{ lanStatus.peers.length }} 台</small>
+            </div>
+            <div v-if="lanStatus.running && !lanStatus.peers.length" class="lan-empty">
+              暂未发现其他设备，请在其他设备上打开局域网同步并保持应用运行。
+            </div>
+
+            <div class="lan-peers">
+              <div v-for="peer in lanStatus.peers" :key="peer.id" class="lan-peer">
+                <div class="lan-peer-main">
+                  <div class="lan-device-main">
+                    <span class="lan-device-icon">{{ peer.platform.toLowerCase().includes('windows') ? 'W' : 'A' }}</span>
+                    <div>
+                      <strong>{{ peer.name }}</strong>
+                      <span>{{ peer.platform.toLowerCase().includes('windows') ? 'Windows' : 'Android' }} · {{ peer.paired ? '同步中' : '未加入' }}</span>
+                    </div>
+                  </div>
+                  <NSpace :size="8">
+                    <NButton v-if="!peer.paired" size="small" @click="pairLanPeer(peer)">加入同步</NButton>
+                    <template v-else>
+                      <NButton size="small" :loading="lanStatus.busy" @click="syncLanPeer(peer)">立即同步</NButton>
+                      <NButton size="small" quaternary @click="forgetLanPeer(peer)">退出同步</NButton>
+                    </template>
+                  </NSpace>
+                </div>
+                <div v-if="peer.conflict" class="lan-conflict">
+                  <p>两台设备的数据都发生了变化，请选择要保留哪台设备的数据。</p>
+                  <NSpace :size="8">
+                    <NButton size="small" @click="resolveLanConflict(peer, true)">使用本机数据</NButton>
+                    <NButton size="small" type="primary" @click="resolveLanConflict(peer, false)">使用对方数据</NButton>
+                  </NSpace>
+                </div>
+              </div>
+            </div>
+          </template>
         </NCard>
       </div>
 
@@ -2973,29 +2992,76 @@ onUnmounted(() => {
   color: #7a808a;
 }
 
-.lan-local,
-.lan-peer-main {
+.lan-section-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  margin-top: 16px;
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 600;
+}
+.lan-section-title small {
+  font-size: 11px;
+  font-weight: 400;
+}
+.lan-device-title { margin-top: 20px; }
+.lan-local,
+.lan-peer-main,
+.lan-device-main {
+  display: flex;
+  align-items: center;
+}
+.lan-local,
+.lan-peer-main {
+  justify-content: space-between;
   gap: 16px;
+}
+.lan-device-main { gap: 10px; min-width: 0; }
+.lan-device-main > div { min-width: 0; }
+.lan-device-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  margin: 0 !important;
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text-dim);
+  font-size: 12px !important;
+  font-weight: 650;
 }
 .lan-local {
   padding: 13px 14px;
-  margin-top: 14px;
+  margin-top: 8px;
   border: 1px solid var(--fluent-stroke);
   border-radius: 12px;
   background: var(--app-bg);
 }
 .lan-local strong,
-.lan-peer strong { display: block; font-size: 13.5px; color: var(--text-strong); }
-.lan-local span,
-.lan-peer span { display: block; margin-top: 2px; font-size: 11.5px; color: var(--text-dim); }
-.lan-peers { display: grid; gap: 8px; margin-top: 10px; }
+.lan-peer strong {
+  display: block;
+  overflow: hidden;
+  color: var(--text-strong);
+  font-size: 13.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lan-device-main div > span {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+.lan-peers { display: grid; gap: 8px; margin-top: 8px; }
 .lan-peer { padding: 13px 14px; border: 1px solid var(--fluent-stroke); border-radius: 12px; }
 .lan-empty,
-.lan-error { margin-top: 12px; padding: 18px; border-radius: 10px; text-align: center; font-size: 12px; color: var(--text-dim); background: var(--app-bg); }
+.lan-error { margin-top: 8px; padding: 18px; border-radius: 10px; text-align: center; font-size: 12px; color: var(--text-dim); background: var(--app-bg); }
 .lan-error { color: #b42318; background: #fff2f0; }
 .lan-conflict { margin-top: 12px; padding: 12px; border-radius: 10px; background: #fff6ed; }
 .lan-conflict p { margin: 0 0 10px; font-size: 12px; color: #9a3412; }
+@media (max-width: 760px) {
+  .lan-peer-main { align-items: flex-start; flex-direction: column; }
+}
 </style>

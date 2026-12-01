@@ -17,6 +17,10 @@ export function registerTagIpc(): void {
       return true
     }
   )
+  ipcMain.handle('tag:set-order', (_e, id: string, order: number) => {
+    tagDao.setOrder(id, order)
+    return true
+  })
   ipcMain.handle(
     'tag:remove',
     (_e, id: string, mode: TagDeleteMode, replacementName?: string) => {

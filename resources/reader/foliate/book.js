@@ -1352,8 +1352,9 @@ class Reader {
       const { draw, annotation } = e.detail
       const { color, type } = annotation
       const opts = { color, writingMode: this.view.renderer.writingMode }
+      // highlight 内核自带 0.3 透明度，呈现柔和半透明色块；摘抄用 3px 下划线
       if (type === 'highlight') draw(Overlayer.highlight, { ...opts })
-      else if (type === 'underline') draw(Overlayer.underline, { ...opts })
+      else if (type === 'underline') draw(Overlayer.underline, { ...opts, width: 3 })
     })
 
     view.addEventListener('show-annotation', e => {

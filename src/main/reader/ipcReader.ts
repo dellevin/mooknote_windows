@@ -22,6 +22,9 @@ import {
   listAnnotations,
   addAnnotation,
   removeAnnotationByValue,
+  updateAnnotation,
+  removeAnnotationById,
+  getAnnotation,
   type ReaderAnnotation
 } from './library'
 import {
@@ -111,14 +114,14 @@ export function registerReaderIpc(): void {
     }
   )
 
-  // 书架打开某本书 → 窗口切换到 foliate-js 阅读页
-  ipcMain.handle('reader:open-book', (_e, id: string): Promise<boolean> =>
-    openBookInWindow(id)
+  // 书架打开某本书 → 窗口切换到 foliate-js 阅读页；targetCfi 用于批注/书签跳转
+  ipcMain.handle('reader:open-book', (_e, id: string, targetCfi?: string): Promise<boolean> =>
+    openBookInWindow(id, targetCfi)
   )
 
   // 主窗口内嵌模式：仅取阅读页 URL，由渲染层在 iframe 中承载（不弹窗）
-  ipcMain.handle('reader:book-url', (_e, id: string): Promise<string | null> =>
-    buildBookUrl(String(id))
+  ipcMain.handle('reader:book-url', (_e, id: string, targetCfi?: string): Promise<string | null> =>
+    buildBookUrl(String(id), targetCfi)
   )
 
   // foliate 阅读页返回书架
@@ -232,6 +235,55 @@ export function registerReaderIpc(): void {
 
   ipcMain.handle('reader:bookmark-remove', (_e, bookId: string, cfi: string): boolean =>
     removeAnnotationByValue(bookId, cfi)
+  )
+
+  // ---- 高亮 / 摘抄 ----
+  ipcMain.handle(
+    'reader:annotation-save',
+    (
+      _e,
+      payload: {
+        bookId: string
+        type: 'highlight' | 'excerpt'
+        value: string
+        color: string
+        note?: string | null
+        chapter?: string | null
+        text?: string | null
+      }
+    ): ReaderAnnotation => {
+      const id = randomUUID()
+      addAnnotation({
+        bookId: payload.bookId,
+        id,
+        type: payload.type,
+        value: payload.value,
+        color: payload.color,
+        note: payload.note ?? null,
+        chapter: payload.chapter ?? null,
+        text: payload.text ?? ''
+      })
+      const saved = getAnnotation(id)
+      if (!saved) throw new Error('批注保存失败')
+      return saved
+    }
+  )
+
+  ipcMain.handle(
+    'reader:annotation-update',
+    (
+      _e,
+      id: string,
+      patch: { type?: string; color?: string | null; note?: string | null }
+    ): boolean => updateAnnotation(id, patch)
+  )
+
+  ipcMain.handle('reader:annotation-remove', (_e, id: string): boolean =>
+    removeAnnotationById(id)
+  )
+
+  ipcMain.handle('reader:annotation-get', (_e, id: string): ReaderAnnotation | null =>
+    getAnnotation(id)
   )
 
   // ---- 分类 ----

@@ -281,6 +281,150 @@
     color: color-mix(in srgb, var(--mn-accent) 80%, transparent);
     font-size: 12.5px; font-family: inherit; padding: 2px 4px; border-radius: 6px; }
   .mn-bm-del:hover { background: color-mix(in srgb, var(--mn-accent) 14%, transparent); }
+
+  /* ---- 选区浮动工具条（固定在视口底部居中，不跟随选区坐标） ---- */
+  #mn-sel-bar {
+    position: fixed; z-index: 1100; left: 50%; bottom: 32px;
+    transform: translateX(-50%);
+    display: flex; align-items: center; gap: 4px;
+    padding: 6px 8px; border-radius: 11px;
+    background: color-mix(in srgb, var(--mn-page) 97%, #000 3%);
+    box-shadow: 0 6px 22px rgba(0,0,0,.22), inset 0 0 0 1px color-mix(in srgb, var(--mn-ink) 10%, transparent);
+    animation: mn-bar-in .18s cubic-bezier(.1,.9,.2,1);
+    -webkit-app-region: no-drag;
+  }
+  @keyframes mn-bar-in {
+    from { opacity: 0; transform: translate(-50%, 10px); }
+    to { opacity: 1; transform: translate(-50%, 0); }
+  }
+  @keyframes mn-pop { from { opacity: 0; transform: translateY(5px) scale(.96); } to { opacity: 1; } }
+  #mn-sel-bar .mn-sb-color {
+    width: 24px; height: 24px; border-radius: 50%; border: none; cursor: pointer;
+    box-shadow: inset 0 0 0 1px rgba(0,0,0,.14);
+    transition: transform .12s;
+  }
+  #mn-sel-bar .mn-sb-color:hover { transform: scale(1.16); }
+  #mn-sel-bar .mn-sb-sep { width: 1px; height: 20px; margin: 0 3px;
+    background: color-mix(in srgb, var(--mn-ink) 14%, transparent); }
+  #mn-sel-bar .mn-sb-excerpt {
+    display: inline-flex; align-items: center; gap: 5px;
+    border: none; cursor: pointer; border-radius: 8px; padding: 5px 11px;
+    font-family: inherit; font-size: 13px; font-weight: 600;
+    color: #fff; background: var(--mn-accent);
+    transition: filter .12s;
+  }
+  #mn-sel-bar .mn-sb-excerpt:hover { filter: brightness(1.08); }
+  #mn-sel-bar .mn-sb-excerpt svg { width: 14px; height: 14px; fill: none; stroke: currentColor;
+    stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* ---- 批注操作卡（摘抄评价 / 高亮换色 / 删除） ---- */
+  #mn-ann-pop {
+    position: fixed; z-index: 1100; width: 440px; max-width: calc(100vw - 32px);
+    max-height: 64vh; overflow-y: auto;
+    padding: 16px 18px; border-radius: 14px;
+    background: color-mix(in srgb, var(--mn-page) 98%, #000 2%);
+    box-shadow: 0 10px 34px rgba(0,0,0,.26), inset 0 0 0 1px color-mix(in srgb, var(--mn-ink) 10%, transparent);
+    animation: mn-pop .18s cubic-bezier(.1,.9,.2,1);
+    -webkit-app-region: no-drag;
+  }
+  .mn-ap-head { display: flex; align-items: center; gap: 7px; margin-bottom: 9px;
+    font-size: 12.5px; font-weight: 700; color: var(--mn-accent); }
+  .mn-ap-head .mn-ap-kind { padding: 2px 8px; border-radius: 99px;
+    background: color-mix(in srgb, var(--mn-accent) 12%, transparent); }
+  .mn-ap-head .mn-ap-close { margin-left: auto; border: none; background: transparent; cursor: pointer;
+    color: color-mix(in srgb, var(--mn-ink) 50%, transparent); padding: 2px; border-radius: 6px;
+    display: inline-flex; }
+  .mn-ap-head .mn-ap-close:hover { background: color-mix(in srgb, var(--mn-ink) 8%, transparent); }
+  .mn-ap-head .mn-ap-close svg { width: 15px; height: 15px; fill: none; stroke: currentColor;
+    stroke-width: 2.2; stroke-linecap: round; }
+  .mn-ap-quote { font-size: 13.5px; line-height: 1.65; margin: 0 0 12px; padding: 10px 12px;
+    border-radius: 10px; border: none;
+    background: color-mix(in srgb, var(--mn-ink) 6%, transparent);
+    color: color-mix(in srgb, var(--mn-ink) 85%, transparent);
+    max-height: 132px; overflow-y: auto; user-select: text; }
+  .mn-ap-colors { display: flex; gap: 9px; margin: 4px 0 12px; }
+  .mn-ap-colors button { width: 26px; height: 26px; border-radius: 50%; cursor: pointer; border: none;
+    box-shadow: inset 0 0 0 1px rgba(0,0,0,.14); transition: transform .12s; position: relative; }
+  .mn-ap-colors button:hover { transform: scale(1.12); }
+  .mn-ap-colors button.on { box-shadow: inset 0 0 0 1px rgba(0,0,0,.14), 0 0 0 2px var(--mn-page), 0 0 0 4px var(--mn-accent); }
+  .mn-ap-label { font-size: 12px; font-weight: 600; margin: 0 0 6px;
+    color: color-mix(in srgb, var(--mn-ink) 55%, transparent); }
+  #mn-ap-note {
+    width: 100%; box-sizing: border-box; resize: vertical; min-height: 74px;
+    border-radius: 10px; padding: 9px 11px; font-family: inherit; font-size: 13.5px; line-height: 1.55;
+    border: 1px solid color-mix(in srgb, var(--mn-ink) 14%, transparent);
+    background: color-mix(in srgb, var(--mn-page) 88%, transparent);
+    color: var(--mn-ink); outline: none; user-select: text;
+  }
+  #mn-ap-note:focus { border-color: var(--mn-accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--mn-accent) 14%, transparent); }
+  .mn-ap-foot { display: flex; gap: 8px; margin-top: 12px; }
+  .mn-ap-foot button { flex: 1; border: none; border-radius: 9px; padding: 8px 12px; cursor: pointer;
+    font-family: inherit; font-size: 13.5px; font-weight: 600; transition: filter .12s, background .12s; }
+  .mn-ap-save { background: var(--mn-accent); color: #fff; }
+  .mn-ap-save:hover { filter: brightness(1.08); }
+  .mn-ap-del { background: color-mix(in srgb, #e81123 12%, transparent); color: #e81123; }
+  .mn-ap-del:hover { background: color-mix(in srgb, #e81123 20%, transparent); }
+
+  /* ---- 通用确认弹窗 ---- */
+  #mn-confirm {
+    position: fixed; z-index: 1200; width: 340px; max-width: calc(100vw - 32px);
+    left: 50%; top: 50%; transform: translate(-50%, -50%);
+    padding: 18px 20px 16px; border-radius: 14px;
+    background: color-mix(in srgb, var(--mn-page) 98%, #000 2%);
+    box-shadow: 0 12px 38px rgba(0,0,0,.3), inset 0 0 0 1px color-mix(in srgb, var(--mn-ink) 10%, transparent);
+    animation: mn-confirm-in .18s cubic-bezier(.1,.9,.2,1);
+    -webkit-app-region: no-drag;
+  }
+  @keyframes mn-confirm-in {
+    from { opacity: 0; transform: translate(-50%, calc(-50% + 8px)) scale(.97); }
+    to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  }
+  #mn-confirm .mn-cf-title { font-size: 15.5px; font-weight: 700; margin-bottom: 7px;
+    color: var(--mn-ink); }
+  #mn-confirm .mn-cf-msg { font-size: 13.5px; line-height: 1.6; margin-bottom: 16px;
+    color: color-mix(in srgb, var(--mn-ink) 68%, transparent); }
+  #mn-confirm .mn-cf-foot { display: flex; gap: 9px; justify-content: flex-end; }
+  #mn-confirm .mn-cf-foot button {
+    border: none; border-radius: 9px; padding: 8px 18px; cursor: pointer;
+    font-family: inherit; font-size: 13.5px; font-weight: 600; transition: filter .12s, background .12s;
+  }
+  #mn-confirm .mn-cf-cancel { background: color-mix(in srgb, var(--mn-ink) 9%, transparent);
+    color: var(--mn-ink); }
+  #mn-confirm .mn-cf-cancel:hover { background: color-mix(in srgb, var(--mn-ink) 15%, transparent); }
+  #mn-confirm .mn-cf-ok { background: #e81123; color: #fff; }
+  #mn-confirm .mn-cf-ok:hover { filter: brightness(1.08); }
+  #mn-confirm-mask { position: fixed; inset: 0; z-index: 1199;
+    background: rgba(0,0,0,.22); animation: mn-fade .2s ease; }
+
+  /* ---- 侧栏批注列表 ---- */
+  .mn-ann-item { width: 100%; text-align: left; border: none; background: transparent; cursor: pointer;
+    padding: 11px 12px; border-radius: 10px; font-family: inherit; display: block;
+    transition: background .15s; }
+  .mn-ann-item:hover { background: color-mix(in srgb, var(--mn-ink) 6%, transparent); }
+  .mn-ann-meta { font-size: 11.5px; color: color-mix(in srgb, var(--mn-ink) 48%, transparent);
+    margin-bottom: 4px; display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .mn-ann-meta > span:last-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mn-ann-actions { margin-left: auto; display: inline-flex; gap: 2px; flex: 0 0 auto; }
+  .mn-ann-actions span { font-size: 12px; padding: 2px 8px; border-radius: 6px; cursor: pointer;
+    font-family: inherit; transition: background .12s; }
+  .mn-ann-edit { color: color-mix(in srgb, var(--mn-accent) 85%, transparent); }
+  .mn-ann-edit:hover { background: color-mix(in srgb, var(--mn-accent) 13%, transparent); }
+  .mn-ann-del { color: #e81123; }
+  .mn-ann-del:hover { background: color-mix(in srgb, #e81123 12%, transparent); }
+  .mn-ann-tag { padding: 1px 7px; border-radius: 99px; font-size: 11px; font-weight: 700; }
+  .mn-ann-tag.highlight { background: color-mix(in srgb, var(--mn-accent) 14%, transparent); color: var(--mn-accent); }
+  .mn-ann-tag.excerpt { background: color-mix(in srgb, #e8a33d 16%, transparent); color: #b9761a; }
+  .mn-ann-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto;
+    box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
+  .mn-ann-text { font-size: 13.5px; line-height: 1.5;
+    color: color-mix(in srgb, var(--mn-ink) 85%, transparent);
+    overflow: hidden; text-overflow: ellipsis;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .mn-ann-note { font-size: 12.5px; line-height: 1.5; margin-top: 4px;
+    color: color-mix(in srgb, var(--mn-ink) 60%, transparent);
+    overflow: hidden; text-overflow: ellipsis;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .mn-empty {
     color: color-mix(in srgb, var(--mn-ink) 40%, transparent);
     text-align: center; padding: 56px 24px; font-size: 13.5px; line-height: 1.7; }
@@ -336,10 +480,12 @@
     <div class="mn-seg-bar">
       <button data-tab="toc" class="on">目录</button>
       <button data-tab="bookmarks">书签</button>
+      <button data-tab="annotations">批注</button>
     </div>
     <div class="mn-current" id="mn-current-chapter"></div>
     <div class="mn-panel-body" id="mn-toc-body"></div>
     <div class="mn-panel-body hidden" id="mn-bookmarks-body" style="display:none"></div>
+    <div class="mn-panel-body hidden" id="mn-ann-body" style="display:none"></div>
   </div>
 
   <div class="mn-panel from-right hidden" id="mn-settings-panel">
@@ -573,18 +719,22 @@
   const panels = { toc: $('mn-toc-panel'), settings: $('mn-settings-panel') }
   const tocBody = $('mn-toc-body')
   const bmBody = $('mn-bookmarks-body')
+  const annBody = $('mn-ann-body')
   let leftTab = 'toc'
 
   function switchTab(tab) {
     leftTab = tab
     tocBody.style.display = tab === 'toc' ? '' : 'none'
     bmBody.style.display = tab === 'bookmarks' ? '' : 'none'
+    annBody.style.display = tab === 'annotations' ? '' : 'none'
     ui.querySelectorAll('.mn-seg-bar button').forEach((b) =>
       b.classList.toggle('on', b.dataset.tab === tab)
     )
-    $('mn-toc-title').textContent = tab === 'toc' ? '目录' : '书签'
+    $('mn-toc-title').textContent =
+      tab === 'toc' ? '目录' : tab === 'bookmarks' ? '书签' : '批注'
     if (tab === 'toc') renderToc()
-    else void renderBookmarks()
+    else if (tab === 'bookmarks') void renderBookmarks()
+    else void renderAnnotations()
     updateCurrentHint()
   }
   function updateCurrentHint() {
@@ -618,6 +768,8 @@
     Object.values(panels).forEach((p) => p.classList.add('hidden'))
     document.querySelectorAll('.mn-mask').forEach((m) => m.remove())
     syncDragstrip()
+    hideSelBar()
+    hideAnnPop()
   }
   function openPanel(name) {
     const isOpen = !panels[name].classList.contains('hidden')
@@ -662,7 +814,7 @@
     if (cfi) {
       // 删除当前页这一条书签；书签面板打开时同步刷新列表
       await window.mook.reader.removeBookmark(bookId, cfi)
-      window.removeAnnotation(cfi)
+      safeRemoveAnnotation(cfi)
       if (!panels.toc.classList.contains('hidden') && leftTab === 'bookmarks') {
         void renderBookmarks()
       }
@@ -739,7 +891,7 @@
   async function renderBookmarks() {
     const body = $('mn-bookmarks-body')
     body.innerHTML = '<div class="mn-empty">加载中…</div>'
-    const list = await window.mook.reader.annotations(bookId)
+    const list = (await window.mook.reader.annotations(bookId)).filter((a) => a.type === 'bookmark')
     refreshBookmarkBtn()
     if (!list.length) {
       body.innerHTML = '<div class="mn-empty">还没有书签<br>阅读时点顶部的书签图标即可添加</div>'
@@ -763,17 +915,454 @@
         }
         item.querySelector('[data-del]').onclick = async (e) => {
           e.stopPropagation()
+          const ok = await mnConfirm({
+            title: '删除书签',
+            message: '确定删除这个书签吗？删除后不可恢复。'
+          })
+          if (!ok) return
           await window.mook.reader.removeBookmark(bookId, a.value)
-          window.removeAnnotation(a.value)
+          safeRemoveAnnotation(a.value)
           await renderBookmarks()
         }
         body.appendChild(item)
       })
   }
 
+  // ---------- 高亮 / 摘抄 ----------
+  // 高亮四色（foliate 经典配色，夜间主题下仍清晰）；摘抄固定暖橙、下划线呈现，不可改色
+  const HIGHLIGHT_COLORS = ['#FFEB3B', '#A1F58B', '#82D7FF', '#FF9EB5']
+  const EXCERPT_COLOR = '#E8A33D'
+  const selBar = document.createElement('div')
+  selBar.id = 'mn-sel-bar'
+  selBar.style.display = 'none'
+  const annPop = document.createElement('div')
+  annPop.id = 'mn-ann-pop'
+  annPop.style.display = 'none'
+  // 直接挂 body：ui 容器邻近面板的 transform 层，fixed 浮层挂在 body 才能
+  // 稳定按视口定位并保证整宽可点击（与 foliate 书签图标、mn-mask 同一模式）
+  document.body.appendChild(selBar)
+  document.body.appendChild(annPop)
+  // 当前选区（onSelectionEnd 缓存）与正在编辑的批注
+  let pendingSel = null
+  let editingAnn = null
+
+  function clearNativeSelection() {
+    // 标记为“程序化清除”：避免 foliate 的选区抑制逻辑误吞紧接着的高亮点击
+    window.__anxProgrammaticClear = true
+    try {
+      window.getSelection?.()?.removeAllRanges?.()
+    } catch { /* noop */ }
+    setTimeout(() => { window.__anxProgrammaticClear = false }, 0)
+  }
+
+  // foliate addAnnotation 内部会解析 CFI 结构，异常格式会抛错，统一兜底
+  function safeAddAnnotation(ann) {
+    try {
+      const ret = window.addAnnotation(ann)
+      // view 层是异步的，未捕获的 reject 会让高亮静默丢失
+      if (ret && typeof ret.then === 'function') {
+        ret.catch((err) => console.warn('[reader] addAnnotation async failed', err, ann))
+      }
+      return true
+    } catch (err) {
+      console.warn('[reader] addAnnotation failed', err, ann)
+      return false
+    }
+  }
+  function safeRemoveAnnotation(cfi) {
+    try {
+      window.removeAnnotation(cfi)
+      return true
+    } catch (err) {
+      console.warn('[reader] removeAnnotation failed', err, cfi)
+      return false
+    }
+  }
+
+  // 选区实时坐标兜底：事件没给 pos 或坐标全为 0 时，直接量 DOM 选区矩形
+  function resolveSelPos(pos) {
+    const valid = pos && Number.isFinite(pos.left) && Number.isFinite(pos.top) &&
+      (pos.right - pos.left > 2 || pos.bottom - pos.top > 2)
+    if (valid) return pos
+    const sel = window.getSelection?.()
+    if (sel && sel.rangeCount) {
+      const r = sel.getRangeAt(0).getBoundingClientRect()
+      if (r && (r.width > 2 || r.height > 2)) {
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+      }
+    }
+    return { left: window.innerWidth / 2 - 120, right: window.innerWidth / 2 + 120,
+             top: window.innerHeight * 0.32, bottom: window.innerHeight * 0.32 + 40 }
+  }
+
+  function hideSelBar() {
+    selBar.style.display = 'none'
+    pendingSel = null
+  }
+
+  function hideAnnPop() {
+    annPop.style.display = 'none'
+    annPop.innerHTML = ''
+    editingAnn = null
+  }
+
+  // 浮层定位：优先锚点上方，空间不足放下方；水平方向 clamp 在视口内
+  function placeFloat(el, pos, preferTop = true) {
+    const p = resolveSelPos(pos)
+    el.style.display = ''
+    const rect = el.getBoundingClientRect()
+    const w = rect.width || 300
+    const h = rect.height || 120
+    let x = (p.left + p.right) / 2 - w / 2
+    x = Math.max(12, Math.min(x, window.innerWidth - w - 12))
+    const gap = 10
+    let y = preferTop ? p.top - h - gap : p.bottom + gap
+    if (preferTop && y < 8) y = p.bottom + gap
+    if (!preferTop && y + h > window.innerHeight - 8) y = p.top - h - gap
+    el.style.left = x + 'px'
+    el.style.top = Math.max(8, y) + 'px'
+  }
+
+  function showSelBar(sel) {
+    pendingSel = sel
+    selBar.innerHTML = ''
+    HIGHLIGHT_COLORS.forEach((color) => {
+      const dot = document.createElement('button')
+      dot.className = 'mn-sb-color'
+      dot.style.background = color
+      dot.title = '高亮'
+      dot.onclick = () => void saveHighlight(color)
+      selBar.appendChild(dot)
+    })
+    const sep = document.createElement('span')
+    sep.className = 'mn-sb-sep'
+    selBar.appendChild(sep)
+    const excerptBtn = document.createElement('button')
+    excerptBtn.className = 'mn-sb-excerpt'
+    excerptBtn.innerHTML =
+      '<svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a4 4 0 0 0-4 4c0 1.9.8 3 1.5 4 .5.7.5 1.3.5 2h4c0-.7 0-1.3.5-2 .7-1 1.5-2.1 1.5-4a4 4 0 0 0-4-4z"/></svg>摘抄'
+    excerptBtn.onclick = () => openExcerptEditor()
+    selBar.appendChild(excerptBtn)
+    // 固定在视口底部居中（位置由 CSS 负责），清空旧的内联定位
+    selBar.style.display = ''
+    selBar.style.top = 'auto'
+    selBar.style.left = '50%'
+  }
+
+  async function saveHighlight(color) {
+    const sel = pendingSel
+    if (!sel?.cfi) return
+    // 同一段文字（CFI 相同）已有批注：不新增，改为更新该条
+    const existing = await findExistingByCfi(sel.cfi)
+    if (existing) {
+      await window.mook.reader.updateAnnotation(existing.id, { type: 'highlight', color })
+      redrawKernelAnnotation(existing, 'highlight', color, existing.note)
+      existing.type = 'highlight'
+      existing.color = color
+    } else {
+      const saved = await window.mook.reader.saveAnnotation({
+        bookId,
+        type: 'highlight',
+        value: sel.cfi,
+        color,
+        text: sel.text || '',
+        chapter: currentChapter || null
+      })
+      safeAddAnnotation({
+        id: saved.id, value: saved.value, type: 'highlight', color: saved.color, note: null
+      })
+    }
+    hideSelBar()
+    clearNativeSelection()
+    if (!panels.toc.classList.contains('hidden') && leftTab === 'annotations') {
+      void renderAnnotations()
+    }
+  }
+
+  // 同 CFI 查重：同一位置只保留一条批注，重复操作走更新而非新增
+  async function findExistingByCfi(cfi) {
+    const list = await window.mook.reader.annotations(bookId)
+    return list.find(
+      (a) => a.value === cfi && (a.type === 'highlight' || a.type === 'excerpt')
+    ) || null
+  }
+
+  // 内核层删后重绘（换色/类型互转都走这里；excerpt 在内核是 underline）
+  function redrawKernelAnnotation(ann, drawType, color, note) {
+    safeRemoveAnnotation(ann.value)
+    safeAddAnnotation({ id: ann.id, value: ann.value, type: drawType, color, note: note ?? null })
+  }
+
+  // 摘抄编辑卡：同 CFI 已有批注则进编辑模式（可把高亮转摘抄），否则新建
+  async function openExcerptEditor() {
+    const sel = pendingSel
+    if (!sel?.cfi) return
+    hideSelBar()
+    const existing = await findExistingByCfi(sel.cfi)
+    if (existing) {
+      openAnnPop({
+        mode: 'edit',
+        id: existing.id,
+        type: existing.type,
+        value: existing.value,
+        color: existing.color || EXCERPT_COLOR,
+        note: existing.note || '',
+        text: existing.text || sel.text || '',
+        // 保存时统一转为摘抄
+        forceType: 'excerpt',
+        pos: sel.pos
+      })
+    } else {
+      openAnnPop({
+        mode: 'create-excerpt',
+        pos: sel.pos,
+        cfi: sel.cfi,
+        text: sel.text || '',
+        color: EXCERPT_COLOR,
+        note: ''
+      })
+    }
+  }
+
+  function openAnnPop(opts) {
+    editingAnn = opts
+    // forceType 用于类型互转：如从已有高亮点“摘抄”，卡片按摘抄形态展示
+    const isExcerpt =
+      opts.forceType === 'excerpt' ||
+      opts.mode === 'create-excerpt' ||
+      (!opts.forceType && opts.type === 'excerpt')
+    const isCreate = String(opts.mode).startsWith('create')
+    annPop.innerHTML = `
+      <div class="mn-ap-head">
+        <span class="mn-ap-kind">${isExcerpt ? '摘抄' : '高亮'}</span>
+        <button class="mn-ap-close" title="关闭">
+          <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <p class="mn-ap-label">原文</p>
+      <div class="mn-ap-quote">${escapeHtml(opts.text || '')}</div>
+      ${
+        isExcerpt
+          ? `<p class="mn-ap-label">我的评价</p>
+             <textarea id="mn-ap-note" placeholder="写下对这段内容的想法…">${escapeHtml(opts.note || '')}</textarea>`
+          : `<p class="mn-ap-label">高亮颜色</p>
+             <div class="mn-ap-colors">
+               ${HIGHLIGHT_COLORS.map(
+                 (c) =>
+                   `<button data-color="${c}" class="${c === opts.color ? 'on' : ''}" style="background:${c}"></button>`
+               ).join('')}
+             </div>`
+      }
+      <div class="mn-ap-foot">
+        ${isCreate ? '' : '<button class="mn-ap-del">删除</button>'}
+        <button class="mn-ap-save">${isCreate ? '保存' : '完成'}</button>
+      </div>`
+    placeFloat(annPop, opts.pos, false)
+    annPop.querySelector('.mn-ap-close').onclick = () => {
+      hideAnnPop()
+      clearNativeSelection()
+    }
+    const noteEl = annPop.querySelector('#mn-ap-note')
+    noteEl?.focus()
+    annPop.querySelectorAll('.mn-ap-colors button').forEach((b) => {
+      b.onclick = () => {
+        annPop.querySelectorAll('.mn-ap-colors button').forEach((x) => x.classList.remove('on'))
+        b.classList.add('on')
+      }
+    })
+    annPop.querySelector('.mn-ap-save').onclick = () => void commitAnnPop()
+    const delBtn = annPop.querySelector('.mn-ap-del')
+    if (delBtn) delBtn.onclick = () => void deleteCurrentAnnotation()
+  }
+
+  async function commitAnnPop() {
+    const opts = editingAnn
+    if (!opts) return
+    const isCreate = String(opts.mode).startsWith('create')
+    if (isCreate) {
+      // 新建前再查一次，防止期间同一 CFI 已被标注
+      const dup = await findExistingByCfi(opts.cfi)
+      if (dup) {
+        const note = annPop.querySelector('#mn-ap-note')?.value?.trim() || ''
+        await window.mook.reader.updateAnnotation(dup.id, {
+          type: 'excerpt', color: EXCERPT_COLOR, note
+        })
+        redrawKernelAnnotation(dup, 'underline', EXCERPT_COLOR, note)
+      } else {
+        // 新建摘抄
+        const note = annPop.querySelector('#mn-ap-note')?.value?.trim() || ''
+        const saved = await window.mook.reader.saveAnnotation({
+          bookId,
+          type: 'excerpt',
+          value: opts.cfi,
+          color: EXCERPT_COLOR,
+          text: opts.text || '',
+          note,
+          chapter: currentChapter || null
+        })
+        // 摘抄以下划线层渲染（foliate draw-annotation 的 underline 分支）
+        safeAddAnnotation({
+          id: saved.id, value: saved.value, type: 'underline',
+          color: saved.color, note: saved.note
+        })
+      }
+    } else if (isExcerptView(opts)) {
+      // 摘抄形态（含高亮转摘抄）：更新类型/固定色/评价
+      const note = annPop.querySelector('#mn-ap-note')?.value?.trim() || ''
+      await window.mook.reader.updateAnnotation(opts.id, {
+        type: 'excerpt', color: EXCERPT_COLOR, note
+      })
+      redrawKernelAnnotation(opts, 'underline', EXCERPT_COLOR, note)
+      opts.type = 'excerpt'
+      opts.color = EXCERPT_COLOR
+      opts.note = note
+    } else {
+      const picked = annPop.querySelector('.mn-ap-colors button.on')
+      const color = picked?.dataset.color || opts.color
+      await window.mook.reader.updateAnnotation(opts.id, { type: 'highlight', color })
+      redrawKernelAnnotation(opts, 'highlight', color, null)
+      opts.type = 'highlight'
+      opts.color = color
+    }
+    hideAnnPop()
+    clearNativeSelection()
+    if (!panels.toc.classList.contains('hidden') && leftTab === 'annotations') {
+      void renderAnnotations()
+    }
+  }
+
+  // 当前操作卡是否以摘抄形态呈现
+  function isExcerptView(opts) {
+    return opts.forceType === 'excerpt' || opts.type === 'excerpt'
+  }
+
+  async function deleteCurrentAnnotation() {
+    const opts = editingAnn
+    if (!opts || String(opts.mode).startsWith('create')) return
+    const ok = await mnConfirm({
+      title: '删除批注',
+      message: `确定删除这条${opts.type === 'excerpt' ? '摘抄' : '高亮'}吗？删除后不可恢复。`
+    })
+    if (!ok) return
+    await window.mook.reader.removeAnnotation(opts.id)
+    safeRemoveAnnotation(opts.value)
+    hideAnnPop()
+    clearNativeSelection()
+    if (!panels.toc.classList.contains('hidden') && leftTab === 'annotations') {
+      void renderAnnotations()
+    }
+  }
+
+  async function renderAnnotations() {
+    const body = $('mn-ann-body')
+    body.innerHTML = '<div class="mn-empty">加载中…</div>'
+    const list = (await window.mook.reader.annotations(bookId)).filter(
+      (a) => a.type === 'highlight' || a.type === 'excerpt'
+    )
+    if (!list.length) {
+      body.innerHTML = '<div class="mn-empty">还没有批注<br>阅读时选中文字即可高亮或摘抄</div>'
+      return
+    }
+    body.innerHTML = ''
+    list
+      .slice()
+      .reverse()
+      .forEach((a) => {
+        const isExcerpt = a.type === 'excerpt'
+        const item = document.createElement('div')
+        item.className = 'mn-ann-item'
+        item.innerHTML = `
+          <div class="mn-ann-meta">
+            <span class="mn-ann-tag ${a.type}">${isExcerpt ? '摘抄' : '高亮'}</span>
+            ${isExcerpt ? '' : `<span class="mn-ann-dot" style="background:${a.color || '#FFEB3B'}"></span>`}
+            <span>${escapeHtml(a.chapter || '')}</span>
+            <span class="mn-ann-actions">
+              <span class="mn-ann-edit" data-act="edit">编辑</span>
+              <span class="mn-ann-del" data-act="del">删除</span>
+            </span>
+          </div>
+          <div class="mn-ann-text">${escapeHtml(a.text || a.note || '')}</div>
+          ${isExcerpt && a.note ? `<div class="mn-ann-note">${escapeHtml(a.note)}</div>` : ''}`
+        // 点击条目主体：跳转到原文位置
+        item.onclick = (e) => {
+          if (e.target.closest('.mn-ann-actions')) return
+          window.goToCfi(a.value)
+          closePanels()
+        }
+        item.querySelector('[data-act="edit"]').onclick = (e) => {
+          e.stopPropagation()
+          openAnnFromPanel(a)
+        }
+        item.querySelector('[data-act="del"]').onclick = async (e) => {
+          e.stopPropagation()
+          const ok = await mnConfirm({
+            title: '删除批注',
+            message: `确定删除这条${a.type === 'excerpt' ? '摘抄' : '高亮'}吗？删除后不可恢复。`
+          })
+          if (!ok) return
+          await window.mook.reader.removeAnnotation(a.id)
+          safeRemoveAnnotation(a.value)
+          await renderAnnotations()
+        }
+        body.appendChild(item)
+      })
+  }
+
+  // 从管理面板打开编辑卡：侧栏关闭，卡片在屏幕中部弹出（不依赖选区坐标）
+  function openAnnFromPanel(a) {
+    closePanels()
+    openAnnPop({
+      mode: 'edit',
+      id: a.id,
+      type: a.type,
+      value: a.value,
+      color: a.color || HIGHLIGHT_COLORS[0],
+      note: a.note || '',
+      text: a.text || a.note || '',
+      pos: {
+        left: window.innerWidth / 2 - 220,
+        right: window.innerWidth / 2 + 220,
+        top: window.innerHeight * 0.22,
+        bottom: window.innerHeight * 0.22 + 40
+      }
+    })
+  }
+
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, (c) =>
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+  }
+
+  // 通用确认弹窗：resolve(true)=确认，false/关闭=取消；风格与批注卡统一
+  function mnConfirm({ title, message, okText = '删除', cancelText = '取消' }) {
+    return new Promise((resolve) => {
+      const mask = document.createElement('div')
+      mask.id = 'mn-confirm-mask'
+      const box = document.createElement('div')
+      box.id = 'mn-confirm'
+      box.innerHTML = `
+        <div class="mn-cf-title">${escapeHtml(title)}</div>
+        <div class="mn-cf-msg">${escapeHtml(message)}</div>
+        <div class="mn-cf-foot">
+          <button class="mn-cf-cancel">${escapeHtml(cancelText)}</button>
+          <button class="mn-cf-ok">${escapeHtml(okText)}</button>
+        </div>`
+      const close = (result) => {
+        mask.remove()
+        document.removeEventListener('keydown', onKey)
+        resolve(result)
+      }
+      const onKey = (e) => {
+        if (e.key === 'Escape') close(false)
+        else if (e.key === 'Enter') close(true)
+      }
+      mask.onclick = (e) => { if (e.target === mask) close(false) }
+      box.querySelector('.mn-cf-cancel').onclick = () => close(false)
+      box.querySelector('.mn-cf-ok').onclick = () => close(true)
+      mask.appendChild(box)
+      document.body.appendChild(mask)
+      document.addEventListener('keydown', onKey)
+    })
   }
 
   // ---------- 进度 ----------
@@ -802,15 +1391,22 @@
       refreshBookmarkBtn()
       updateCurrentHint()
       scheduleSave()
+      // 翻页/滚动后收起选区浮层与批注卡
+      hideSelBar()
+      hideAnnPop()
     } else if (name === 'onSetToc') {
       toc = data || []
     } else if (name === 'onLoadEnd') {
       loadFired = true
       if (!hasInitialCfi) window.goToPercent(0)
-      // 回灌书签（foliate 用它识别当前页是否已加书签）
+      // 回灌书签与批注（foliate 用它识别当前页是否已加书签、渲染高亮/下划线）
       const list = await window.mook.reader.annotations(bookId)
       list.forEach((a) => {
-        window.addAnnotation({ id: a.id, value: a.value, type: a.type, color: a.color, note: a.note })
+        // 库内 excerpt（摘抄）以下划线层渲染；bookmark/highlight 原样传入
+        const drawType = a.type === 'excerpt' ? 'underline' : a.type
+        safeAddAnnotation({
+          id: a.id, value: a.value, type: drawType, color: a.color, note: a.note
+        })
       })
       refreshBookmarkBtn()
     } else if (name === 'handleBookmark') {
@@ -823,18 +1419,48 @@
         if (lastLocation) {
           lastLocation.bookmark = { exists: true, cfi: data.detail.cfi, id: res.id }
         }
-        window.addAnnotation({
+        safeAddAnnotation({
           id: res.id, value: data.detail.cfi, type: 'bookmark', color: '#e8a33d', note: data.detail.content
         })
       } else {
         if (lastLocation) {
           lastLocation.bookmark = { exists: false, cfi: null, id: null }
         }
-        window.removeAnnotation(data.detail.cfi)
+        safeRemoveAnnotation(data.detail.cfi)
       }
       refreshBookmarkBtn()
+    } else if (name === 'onSelectionEnd') {
+      // 选区结束：foliate 回传 cfi/text/pos（视口坐标），弹出高亮/摘抄工具条
+      hideAnnPop()
+      if (data?.cfi && (data.text || '').trim()) {
+        showSelBar({ cfi: data.cfi, text: data.text, pos: data.pos })
+      } else {
+        hideSelBar()
+      }
+    } else if (name === 'onSelectionCleared') {
+      // 选区被点击取消：收起工具条（批注卡保留，不影响已打开的编辑）
+      hideSelBar()
+    } else if (name === 'onAnnotationClick') {
+      // 点击已有高亮/摘抄：按 id 取库记录，弹出操作卡
+      if (!data?.id) return
+      const ann = await window.mook.reader.getAnnotation(data.id)
+      if (!ann) return
+      hideSelBar()
+      clearNativeSelection()
+      openAnnPop({
+        mode: 'edit',
+        id: ann.id,
+        type: ann.type,
+        value: ann.value,
+        color: ann.color || HIGHLIGHT_COLORS[0],
+        note: ann.note || '',
+        text: ann.text || ann.note || '',
+        pos: data.pos || { left: window.innerWidth / 2 - 160, right: window.innerWidth / 2 + 160, top: 120, bottom: 160 }
+      })
     } else if (name === 'onClick') {
       // 三分区：左/右翻页，中部切换工具栏（仅分页模式自动翻页）
+      hideSelBar()
+      hideAnnPop()
       if (local.pageTurnStyle === 'scroll') {
         toggleBar()
         return

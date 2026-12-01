@@ -23,6 +23,9 @@ import { useInfiniteScroll } from '@/utils/infiniteScroll'
 import MovieDetailModal from '@/components/MovieDetailModal.vue'
 import BookDetailModal from '@/components/book/BookDetailModal.vue'
 import GameDetailModal from '@/components/game/GameDetailModal.vue'
+import MovieFormModal from '@/components/MovieFormModal.vue'
+import BookFormModal from '@/components/book/BookFormModal.vue'
+import GameFormModal from '@/components/game/GameFormModal.vue'
 
 const overview = ref<StatsOverview | null>(null)
 const home = ref<HomeStats | null>(null)
@@ -214,6 +217,28 @@ function openTile(t: Tile): void {
   detailKind.value = t.kind
   detailId.value = t.id
   detailShow.value = true
+}
+
+// 编辑表单：详情弹窗的 edit 事件在此承接（与 TagsPage 同一模式）
+const formShow = ref(false)
+const formEditId = ref<string | null>(null)
+const movieFormRef = ref<InstanceType<typeof MovieFormModal> | null>(null)
+const bookFormRef = ref<InstanceType<typeof BookFormModal> | null>(null)
+const gameFormRef = ref<InstanceType<typeof GameFormModal> | null>(null)
+
+function openEdit(id: string): void {
+  detailShow.value = false
+  formEditId.value = id
+  formShow.value = true
+  if (detailKind.value === 'movie') void movieFormRef.value?.hydrate()
+  else if (detailKind.value === 'book') void bookFormRef.value?.hydrate()
+  else if (detailKind.value === 'game') void gameFormRef.value?.hydrate()
+}
+
+// 编辑保存后刷新书架与时间线
+function onFormSaved(): void {
+  void loadShelves()
+  void loadTimeline(true)
 }
 
 const KINDS: {
@@ -908,9 +933,31 @@ onMounted(async () => {
       </Transition>
     </Teleport>
 
-    <MovieDetailModal v-if="detailKind === 'movie'" v-model:show="detailShow" :id="detailId" />
-    <BookDetailModal v-if="detailKind === 'book'" v-model:show="detailShow" :id="detailId" />
-    <GameDetailModal v-if="detailKind === 'game'" v-model:show="detailShow" :id="detailId" />
+    <MovieDetailModal v-if="detailKind === 'movie'" v-model:show="detailShow" :id="detailId" @edit="openEdit" />
+    <BookDetailModal v-if="detailKind === 'book'" v-model:show="detailShow" :id="detailId" @edit="openEdit" />
+    <GameDetailModal v-if="detailKind === 'game'" v-model:show="detailShow" :id="detailId" @edit="openEdit" />
+
+    <MovieFormModal
+      v-if="detailKind === 'movie'"
+      ref="movieFormRef"
+      v-model:show="formShow"
+      :edit-id="formEditId"
+      @saved="onFormSaved"
+    />
+    <BookFormModal
+      v-else-if="detailKind === 'book'"
+      ref="bookFormRef"
+      v-model:show="formShow"
+      :edit-id="formEditId"
+      @saved="onFormSaved"
+    />
+    <GameFormModal
+      v-else-if="detailKind === 'game'"
+      ref="gameFormRef"
+      v-model:show="formShow"
+      :edit-id="formEditId"
+      @saved="onFormSaved"
+    />
   </div>
 </template>
 

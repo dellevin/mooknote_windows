@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import {
   NInput,
+  NInputNumber,
   NButton,
   NTag,
   NSpin,
@@ -40,6 +41,8 @@ const loading = ref(false)
 const tags = ref<Tag[]>([])
 const usage = ref<Record<string, number>>({})
 const active = ref<TagType>('movie_genre')
+// 标签搜索（仅过滤当前类型页签，跨层级名称匹配）
+const keyword = ref('')
 
 const adding = ref(false)
 const addShow = ref(false)
@@ -124,6 +127,13 @@ const childrenMap = computed(() => {
 })
 
 const flat = computed<FlatNode[]>(() => {
+  // 搜索态：跨层级按名称过滤，结果拍平展示（不渲染折叠箭头、禁用拖拽）
+  const kw = keyword.value.trim().toLowerCase()
+  if (kw) {
+    return tags.value
+      .filter((x: Tag) => x.type === active.value && x.name.toLowerCase().includes(kw))
+      .map((t) => ({ tag: t, depth: 0, childCount: 0 }))
+  }
   const out: FlatNode[] = []
   const walk = (parentId: string, depth: number): void => {
     for (const t of childrenMap.value.get(parentId) ?? []) {
@@ -136,6 +146,7 @@ const flat = computed<FlatNode[]>(() => {
   return out
 })
 const shown = computed(() => flat.value)
+const searching = computed(() => keyword.value.trim().length > 0)
 
 // 渲染窗口：标签本身已在内存，只分批挂载到 DOM，避免一次渲染上千行卡顿
 const PAGE = 80
@@ -256,13 +267,52 @@ async function load(): Promise<void> {
 
 async function switchType(t: TagType): Promise<void> {
   active.value = t
+  keyword.value = ''
   usage.value = await window.mook.tag.usage(t)
 }
 
 const editShow = ref(false)
+const editOrder = ref(1)
+const editParentId = ref('')
+// 收集 t 的全部后代 id（含自身），用于父级候选防环
+function collectDescendants(t: Tag): Set<string> {
+  const out = new Set<string>([t.id])
+  let size = 0
+  while (size !== out.size) {
+    size = out.size
+    for (const x of tags.value) {
+      if (x.parentId && out.has(x.parentId)) out.add(x.id)
+    }
+  }
+  return out
+}
+// 父级候选：同类型、排除自身与子孙；空串代表根标签
+const parentOptions = computed(() => {
+  const current = tags.value.find((t: Tag) => t.id === editingId.value)
+  const blocked = current ? collectDescendants(current) : new Set<string>()
+  const opts = [{ label: '无（根标签）', value: '' }]
+  for (const t of tags.value.filter((x: Tag) => x.type === active.value && !blocked.has(x.id))) {
+    opts.push({ label: t.name, value: t.id })
+  }
+  return opts
+})
+// 当前选中父级下的兄弟总数（顺序上限，随父级选择动态变化）
+const currentSiblingCount = computed(() => {
+  if (!editingId.value) return 1
+  const siblings = childrenMap.value.get(editParentId.value || '') ?? []
+  return Math.max(1, siblings.filter((s: Tag) => s.id !== editingId.value).length + 1)
+})
+// 父级变化时把序号夹取到新层级的合法范围
+watch(editParentId, () => {
+  editOrder.value = Math.min(editOrder.value, currentSiblingCount.value)
+})
 function startEdit(t: Tag): void {
   editingId.value = t.id
   editingName.value = t.name
+  editParentId.value = t.parentId || ''
+  // 当前同级序号（1-based）
+  const siblings = childrenMap.value.get(t.parentId || '') ?? []
+  editOrder.value = siblings.findIndex((s: Tag) => s.id === t.id) + 1
   editShow.value = true
 }
 
@@ -274,9 +324,23 @@ async function confirmEdit(): Promise<void> {
   editingId.value = null
   if (!name) return
   const target = tags.value.find((t: Tag) => t.id === id)
-  if (!target || name === target.name) return
+  if (!target) return
   try {
-    await window.mook.tag.rename(id, name)
+    const tasks: Promise<unknown>[] = []
+    if (name !== target.name) tasks.push(window.mook.tag.rename(id, name))
+    const nextParent = editParentId.value || ''
+    if (nextParent !== (target.parentId || '')) {
+      // 改父级：move 内部带防环校验，beforeId=null 先放末尾，再用 setOrder 定位
+      tasks.push(window.mook.tag.move(id, nextParent, null))
+    }
+    const order = Math.min(
+      Math.max(1, Math.trunc(editOrder.value) || 1),
+      currentSiblingCount.value
+    )
+    if (order !== target.sortOrder + 1 || nextParent !== (target.parentId || '')) {
+      tasks.push(window.mook.tag.setOrder(id, order))
+    }
+    if (tasks.length) await Promise.all(tasks)
     await load()
   } catch (e) {
     message.error(String(e))
@@ -292,6 +356,17 @@ async function sync(): Promise<void> {
   const n = await window.mook.tag.sync()
   message.success(n ? `已从条目同步 ${n} 个新标签` : '标签已是最新')
   await load()
+}
+
+const refreshing = ref(false)
+async function refreshTags(): Promise<void> {
+  if (refreshing.value) return
+  refreshing.value = true
+  try {
+    await load()
+  } finally {
+    refreshing.value = false
+  }
 }
 
 // ── 删除 / 合并弹窗 ──
@@ -429,6 +504,22 @@ async function onSaved(): Promise<void> {
     <div class="toolbar">
       <h2 class="title">标签管理</h2>
       <div class="toolbar-ops">
+        <NInput
+          v-model:value="keyword"
+          size="small"
+          round
+          clearable
+          class="tag-search"
+          placeholder="搜索标签"
+        >
+          <template #prefix>
+            <svg class="ts-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+          </template>
+        </NInput>
         <NButton
           size="small"
           quaternary
@@ -436,6 +527,17 @@ async function onSaved(): Promise<void> {
           @click="toggleCollapseAll"
         >
           {{ allCollapsed ? '全部展开' : '全部折叠' }}
+        </NButton>
+        <NButton size="small" quaternary :loading="refreshing" @click="refreshTags">
+          <template #icon>
+            <svg class="refresh-icon" :class="{ spinning: refreshing }" viewBox="0 0 24 24"
+              fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+              stroke-linejoin="round">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <path d="M21 3v6h-6" />
+            </svg>
+          </template>
+          刷新
         </NButton>
         <NButton size="small" quaternary @click="sync">从条目同步</NButton>
         <NButton size="small" type="primary" @click="openAdd">＋ 新建标签</NButton>
@@ -456,7 +558,11 @@ async function onSaved(): Promise<void> {
     </div>
 
     <NSpin :show="loading">
-      <NEmpty v-if="!flat.length && !loading" description="还没有标签" class="empty" />
+      <NEmpty
+        v-if="!flat.length && !loading"
+        :description="keyword.trim() ? '没有匹配的标签' : '还没有标签'"
+        class="empty"
+      />
       <div
         v-else
         class="list"
@@ -471,11 +577,11 @@ async function onSaved(): Promise<void> {
           class="row"
           :class="hintClass(node.tag)"
           :style="{ paddingLeft: 8 + node.depth * 22 + 'px' }"
-          draggable="true"
-          @dragstart="onDragStart($event, node.tag)"
-          @dragover="onDragOverRow($event, node.tag)"
-          @dragleave="onDragLeaveRow(node.tag)"
-          @drop="onDropRow($event, node.tag)"
+          :draggable="!searching"
+          @dragstart="searching ? null : onDragStart($event, node.tag)"
+          @dragover="searching ? null : onDragOverRow($event, node.tag)"
+          @dragleave="searching ? null : onDragLeaveRow(node.tag)"
+          @drop="searching ? null : onDropRow($event, node.tag)"
           @dragend="endDrag"
         >
           <button
@@ -499,7 +605,13 @@ async function onSaved(): Promise<void> {
           >
             {{ node.tag.name }}
           </button>
-          <span v-else class="name" :class="{ hidden: node.tag.isHidden }">{{ node.tag.name }}</span>
+          <span
+            v-else
+            class="name"
+            :class="{ hidden: node.tag.isHidden }"
+            title="双击编辑"
+            @dblclick.stop="startEdit(node.tag)"
+          >{{ node.tag.name }}</span>
           <NTag v-if="node.tag.isHidden" size="tiny" :bordered="false">已隐藏</NTag>
           <button
             type="button"
@@ -510,7 +622,7 @@ async function onSaved(): Promise<void> {
             {{ usage[node.tag.name] ?? 0 }} 次使用
           </button>
           <div class="ops">
-            <NButton size="tiny" quaternary @click.stop="startEdit(node.tag)">重命名</NButton>
+            <NButton size="tiny" quaternary @click.stop="startEdit(node.tag)">编辑</NButton>
             <NButton size="tiny" quaternary @click.stop="toggleHidden(node.tag)">
               {{ node.tag.isHidden ? '显示' : '隐藏' }}
             </NButton>
@@ -556,14 +668,41 @@ async function onSaved(): Promise<void> {
       @after-enter="focusEditInput"
     >
       <div class="dlg-card">
-        <h3>重命名标签</h3>
-        <NInput
-          ref="editInputRef"
-          v-model:value="editingName"
-          size="small"
-          placeholder="输入新名称"
-          @keyup.enter="confirmEdit"
-        />
+        <h3>编辑标签</h3>
+        <label class="dlg-field">
+          <span class="dlg-label">名称</span>
+          <NInput
+            ref="editInputRef"
+            v-model:value="editingName"
+            size="small"
+            placeholder="输入标签名称"
+            @keyup.enter="confirmEdit"
+          />
+        </label>
+        <label class="dlg-field">
+          <span class="dlg-label">父级标签</span>
+          <NSelect
+            :value="editParentId"
+            :options="parentOptions"
+            size="small"
+            filterable
+            clearable
+            placeholder="搜索并选择父级，留空为根标签"
+            @update:value="(v) => (editParentId = v || '')"
+          />
+        </label>
+        <label class="dlg-field">
+          <span class="dlg-label">顺序（1 - {{ currentSiblingCount }}）</span>
+          <NInputNumber
+            v-model:value="editOrder"
+            size="small"
+            :min="1"
+            :max="currentSiblingCount"
+            :show-button="false"
+            class="dlg-order"
+            placeholder="同层级显示位置"
+          />
+        </label>
         <div class="dlg-foot">
           <NButton size="small" @click="editShow = false">取消</NButton>
           <NButton size="small" type="primary" @click="confirmEdit">保存</NButton>
@@ -970,6 +1109,23 @@ async function onSaved(): Promise<void> {
   margin-bottom: 16px;
   color: var(--text-strong);
 }
+.dlg-field {
+  display: block;
+  margin-bottom: 14px;
+}
+.dlg-label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-dim);
+  margin-bottom: 6px;
+}
+.dlg-order {
+  width: 100%;
+}
+.dlg-field :deep(.n-base-selection) {
+  width: 100%;
+}
 .dlg-foot {
   display: flex;
   justify-content: flex-end;
@@ -1004,5 +1160,35 @@ async function onSaved(): Promise<void> {
   justify-content: flex-end;
   gap: 10px;
   margin-top: 20px;
+}
+.tag-search {
+  width: 200px;
+  max-width: 38vw;
+  margin-right: 6px;
+}
+.tag-search :deep(.n-input) {
+  background: var(--surface);
+  box-shadow: 0 1px 4px rgba(17, 17, 17, 0.05);
+}
+.tag-search :deep(.n-input .n-input__border),
+.tag-search :deep(.n-input .n-input__state-border) {
+  border: none;
+}
+.ts-icon {
+  width: 16px;
+  height: 16px;
+  color: #9aa0ac;
+}
+.refresh-icon {
+  width: 15px;
+  height: 15px;
+}
+.refresh-icon.spinning {
+  animation: tag-refresh-spin 0.8s linear infinite;
+}
+@keyframes tag-refresh-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 </style>

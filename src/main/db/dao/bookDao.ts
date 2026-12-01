@@ -185,10 +185,27 @@ class BookDao {
     tx(id)
   }
 
-  countByStatus(): Record<string, number> {
+  // 按状态分组计数；category/keyword 筛选口径与 list() 保持一致（不含 status，本身要按它分组）
+  countByStatus(filters: { category?: string; keyword?: string } = {}): Record<string, number> {
+    const where: string[] = ['is_deleted = 0']
+    const args: unknown[] = []
+    if (filters.category) {
+      where.push('category = ?')
+      args.push(filters.category)
+    }
+    if (filters.keyword) {
+      where.push('(title LIKE ? OR alternate_titles LIKE ? OR authors LIKE ?)')
+      args.push(
+        `%${filters.keyword}%`,
+        `%${filters.keyword}%`,
+        `%${filters.keyword}%`
+      )
+    }
     const rows = this.db()
-      .prepare('SELECT status, COUNT(*) c FROM books WHERE is_deleted=0 GROUP BY status')
-      .all() as { status: string; c: number }[]
+      .prepare(
+        `SELECT status, COUNT(*) c FROM books WHERE ${where.join(' AND ')} GROUP BY status`
+      )
+      .all(...args) as { status: string; c: number }[]
     return Object.fromEntries(rows.map((r) => [r.status, r.c]))
   }
 

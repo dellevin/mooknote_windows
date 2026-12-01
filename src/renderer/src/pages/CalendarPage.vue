@@ -11,9 +11,12 @@ import { toImgUrl } from '@/utils/image'
 import MovieDetailModal from '@/components/MovieDetailModal.vue'
 import BookDetailModal from '@/components/book/BookDetailModal.vue'
 import GameDetailModal from '@/components/game/GameDetailModal.vue'
+import MovieFormModal from '@/components/MovieFormModal.vue'
+import BookFormModal from '@/components/book/BookFormModal.vue'
+import GameFormModal from '@/components/game/GameFormModal.vue'
 
 const loading = ref(false)
-// 显示模式（1=观看/阅读/通关，0=添加日期）持久化，切换界面再回来保持用户选择
+// 显示模式（1=观看/阅读/购买，0=添加日期）持久化，切换界面再回来保持用户选择
 const initialMode = (): 0 | 1 => (Number(localStorage.getItem('calendarMode')) === 0 ? 0 : 1)
 const mode = ref<0 | 1>(initialMode())
 const entries = ref<CalendarEntry[]>([])
@@ -22,7 +25,7 @@ const cursor = ref(new Date(now.getFullYear(), now.getMonth(), 1))
 // 选中日期：默认今天，切月后清空（对齐手机版交互）
 const selected = ref<string>(keyOf(new Date()))
 
-const WEEK = ['一', '二', '三', '四', '五', '六', '日']
+const WEEK = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
 
 const monthLabel = computed(
   () => `${cursor.value.getFullYear()} 年 ${cursor.value.getMonth() + 1} 月`
@@ -148,6 +151,22 @@ function openEntry(e: CalendarEntry): void {
   detailShow.value = true
 }
 
+// 编辑表单：详情弹窗的 edit 事件在此承接（与 TagsPage 同一模式）
+const formShow = ref(false)
+const formEditId = ref<string | null>(null)
+const movieFormRef = ref<InstanceType<typeof MovieFormModal> | null>(null)
+const bookFormRef = ref<InstanceType<typeof BookFormModal> | null>(null)
+const gameFormRef = ref<InstanceType<typeof GameFormModal> | null>(null)
+
+function openEdit(id: string): void {
+  detailShow.value = false
+  formEditId.value = id
+  formShow.value = true
+  if (detailKind.value === 'movie') void movieFormRef.value?.hydrate()
+  else if (detailKind.value === 'book') void bookFormRef.value?.hydrate()
+  else if (detailKind.value === 'game') void gameFormRef.value?.hydrate()
+}
+
 onMounted(load)
 </script>
 
@@ -162,7 +181,7 @@ onMounted(load)
           :class="{ on: mode === 1 }"
           @click="changeMode(1)"
         >
-          观看 / 阅读 / 通关
+          观看 / 阅读 / 购买
         </button>
         <button
           type="button"
@@ -207,7 +226,6 @@ onMounted(load)
                     <img v-if="coverOf(e)" :src="toImgUrl(coverOf(e))" alt="" />
                   </div>
                 </div>
-                <span v-if="cell.date === todayKey" class="today-dot"></span>
                 <span class="day-pill" :class="{ today: cell.date === todayKey }">{{ cell.day }}</span>
                 <span
                   v-if="dayEntries(cell.date).length > 4"
@@ -261,26 +279,50 @@ onMounted(load)
       </div>
     </NModal>
 
-    <MovieDetailModal v-if="detailKind === 'movie'" v-model:show="detailShow" :id="detailId" @changed="load" />
-    <BookDetailModal v-else-if="detailKind === 'book'" v-model:show="detailShow" :id="detailId" @changed="load" />
-    <GameDetailModal v-else-if="detailKind === 'game'" v-model:show="detailShow" :id="detailId" @changed="load" />
+    <MovieDetailModal v-if="detailKind === 'movie'" v-model:show="detailShow" :id="detailId" @edit="openEdit" @changed="load" />
+    <BookDetailModal v-else-if="detailKind === 'book'" v-model:show="detailShow" :id="detailId" @edit="openEdit" @changed="load" />
+    <GameDetailModal v-else-if="detailKind === 'game'" v-model:show="detailShow" :id="detailId" @edit="openEdit" @changed="load" />
+
+    <MovieFormModal
+      v-if="detailKind === 'movie'"
+      ref="movieFormRef"
+      v-model:show="formShow"
+      :edit-id="formEditId"
+      @saved="load"
+    />
+    <BookFormModal
+      v-else-if="detailKind === 'book'"
+      ref="bookFormRef"
+      v-model:show="formShow"
+      :edit-id="formEditId"
+      @saved="load"
+    />
+    <GameFormModal
+      v-else-if="detailKind === 'game'"
+      ref="gameFormRef"
+      v-model:show="formShow"
+      :edit-id="formEditId"
+      @saved="load"
+    />
   </div>
 </template>
 
 <style scoped>
 .page {
-  padding: 18px 24px 24px;
+  padding: 20px 28px 28px;
   height: 100%;
   display: flex;
   flex-direction: column;
+  align-items: center;
   min-height: 0;
   overflow: hidden;
 }
 .toolbar {
+  width: min(100%, 980px);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
   flex-shrink: 0;
 }
 .title {
@@ -318,16 +360,18 @@ onMounted(load)
   box-shadow: 0 1px 4px rgba(31, 35, 41, 0.12);
 }
 
-/* 日历玻璃卡：占满页面剩余高度，网格内部均分，不出现页面滚动条 */
+/* 居中的紧凑日历卡，宽屏下保留呼吸感 */
 .cal-card {
+  width: min(100%, 980px);
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: transparent;
-  border: none;
-  border-radius: 0;
-  padding: 14px 16px 16px;
+  background: var(--surface);
+  border: 1px solid var(--fluent-stroke);
+  border-radius: 18px;
+  padding: 16px 18px 18px;
+  box-shadow: 0 8px 28px rgba(31, 35, 41, 0.06);
 }
 .cal-spin {
   flex: 1;
@@ -346,19 +390,21 @@ onMounted(load)
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
+  min-height: 34px;
+  margin-bottom: 12px;
+  padding: 0 2px;
 }
 .nav {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 .nav-btn {
-  width: 30px;
-  height: 30px;
-  border: none;
-  border-radius: 50%;
-  background: rgba(242, 244, 248, 0.9);
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--fluent-stroke);
+  border-radius: 8px;
+  background: #f7f8fa;
   color: #5b616c;
   font-size: 17px;
   line-height: 1;
@@ -366,18 +412,23 @@ onMounted(load)
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.15s;
+  transition:
+    background 0.15s,
+    transform 0.12s;
 }
 .nav-btn:hover {
-  background: #e7eaf1;
+  background: #eef0f4;
+}
+.nav-btn:active {
+  transform: scale(0.94);
 }
 .month {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--text-strong);
-  letter-spacing: 0.3px;
-  min-width: 140px;
+  min-width: 128px;
   text-align: center;
+  color: var(--text-strong);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
 }
 .today-btn {
   margin-left: 4px;
@@ -387,68 +438,78 @@ onMounted(load)
   color: #9aa0ac;
 }
 
-/* 行高按卡片剩余高度平分：(100% - 周标题行 - 行距总和) / 当月周数 */
+/* 行高按卡片剩余高度平分 */
 .grid {
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  grid-template-rows: 26px repeat(var(--rows, 5), minmax(0, 1fr));
-  gap: 6px;
+  grid-template-rows: 28px repeat(var(--rows, 5), minmax(0, 1fr));
+  gap: 7px;
 }
 .week-head {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  color: rgba(31, 35, 41, 0.42);
+  font-size: 11.5px;
   font-weight: 600;
-  color: rgba(31, 35, 41, 0.4);
 }
 .cell {
   position: relative;
   min-height: 0;
-  border-radius: 12px;
-  border: 1px solid transparent;
-  background: #f7f8fa;
+  border: 1px solid rgba(31, 35, 41, 0.045);
+  border-radius: 11px;
+  background: #f8f9fb;
   cursor: pointer;
-  /* 封面严格限制在格子内，后牌只在格内错位露边，不伸出 */
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
   transition:
-    border-color 0.15s,
-    box-shadow 0.15s,
+    border-color 0.18s,
+    background 0.18s,
+    box-shadow 0.18s,
     transform 0.12s;
 }
 .cell:hover {
-  border-color: #dfe3ee;
+  border-color: rgba(31, 35, 41, 0.13);
+  background: #f3f5f8;
+  transform: translateY(-1px);
   z-index: 2;
 }
 .cell.out {
-  opacity: 0.45;
+  opacity: 0.32;
 }
 .cell.selected {
-  border-color: #3b5bff;
-  box-shadow: 0 0 0 2px rgba(59, 91, 255, 0.18);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
   z-index: 3;
 }
-/* 封面格无背景，避免伸出的后牌下面露出灰底；层级高于空格，避免后牌被邻格灰底盖住 */
 .cell.filled {
   background: transparent;
   z-index: 1;
 }
 .cell.today:not(.filled) {
-  border-color: rgba(255, 213, 79, 0.7);
-  background: rgba(255, 213, 79, 0.08);
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  background: color-mix(in srgb, var(--accent) 5%, #fff);
 }
 .day-num {
-  font-size: 13px;
-  font-weight: 500;
-  color: rgba(31, 35, 41, 0.42);
+  position: absolute;
+  top: 8px;
+  left: 9px;
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  border-radius: 8px;
+  color: rgba(31, 35, 41, 0.58);
+  font-size: 12px;
+  font-weight: 550;
 }
 .day-num.today {
-  color: #c99400;
+  background: var(--accent);
+  color: #fff;
   font-weight: 700;
 }
 
@@ -504,30 +565,26 @@ onMounted(load)
 }
 .day-pill {
   position: absolute;
-  left: 6px;
-  bottom: 6px;
-  padding: 1px 7px;
+  left: 7px;
+  bottom: 7px;
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
   border-radius: 7px;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(17, 20, 24, 0.62);
   color: #fff;
   font-size: 10.5px;
-  font-weight: 600;
+  font-weight: 650;
+  backdrop-filter: blur(5px);
   pointer-events: none;
   z-index: 4;
 }
 .day-pill.today {
-  color: #ffd54f;
-}
-.today-dot {
-  position: absolute;
-  top: 6px;
-  left: 6px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #ffd54f;
-  border: 1px solid rgba(0, 0, 0, 0.2);
-  z-index: 4;
+  background: var(--accent);
+  color: #fff;
 }
 .more-badge {
   position: absolute;
@@ -652,5 +709,15 @@ onMounted(load)
 }
 .detail-empty {
   margin: 24px auto 28px;
+}
+@media (max-width: 760px) {
+  .page { padding: 16px; }
+  .toolbar { align-items: flex-start; gap: 12px; }
+  .mode-switch { flex-shrink: 0; }
+  .seg { padding-inline: 10px; }
+  .cal-card { padding: 13px; border-radius: 14px; }
+  .count { display: none; }
+  .grid { gap: 5px; }
+  .day-num { top: 6px; left: 6px; }
 }
 </style>

@@ -18,7 +18,6 @@ import { toImgUrl, formatDate } from '@/utils/image'
 import ReviewSection from '@/components/detail/ReviewSection.vue'
 import ImageCollectionSection from '@/components/detail/ImageCollectionSection.vue'
 import ProgressSection from '@/components/detail/ProgressSection.vue'
-import CompletionSection from '@/components/detail/CompletionSection.vue'
 import PeopleSection from '@/components/detail/PeopleSection.vue'
 import CharacterSection from '@/components/detail/CharacterSection.vue'
 
@@ -189,10 +188,6 @@ const STATUS_TYPE: Record<string, 'info' | 'success' | 'warning' | 'default'> = 
                   title="关卡记录"
                   no-label="关"
                 />
-              </NTabPane>
-
-              <NTabPane name="completions" tab="通关">
-                <CompletionSection :key="'cp-' + game.id" :game-id="game.id" />
               </NTabPane>
 
               <NTabPane name="people" tab="人物">
