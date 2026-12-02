@@ -8,12 +8,6 @@ dist/
 /resources/PaddleOCR-json/
 /resources/RapidOCR-json/
 
-# mpv 原生内核二进制（约 120MB），仅保留目录说明
-/resources/mpv/mpv.exe
-/resources/mpv/mpv.com
-/resources/mpv/*.bat
-/resources/mpv/doc/
-/resources/mpv/installer/
 
 # FFmpeg 二进制体积过大，不纳入版本管理
 /resources/ffmpeg/*.exe
