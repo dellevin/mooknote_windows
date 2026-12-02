@@ -6,6 +6,7 @@ import { getDb } from '../db'
 import { imagesRoot } from '../paths'
 import { prefs } from '../prefs'
 import { specOf, groupSpecOf } from './sync/incEntities'
+import { recordRemote as recordRemoteTomb } from './sync/syncTombstones'
 
 // 与 Flutter BackupService v2 备份完全一致的表集合（顺序即恢复插入顺序）
 const BACKUP_TABLES = [
@@ -36,7 +37,7 @@ const BACKUP_TABLES = [
   'custom_modules',
   'custom_module_designs',
   'custom_module_items',
-  'image_assets'
+  'image_assets',
 ] as const
 
 // v53 新增表：Flutter 旧端恢复时会忽略未知键，Windows 端互导不丢数据
@@ -53,7 +54,7 @@ const SINGLE_IMAGE_COLS: Array<[string, string]> = [
   ['movie_characters', 'image_path'],
   ['book_characters', 'image_path'],
   ['game_characters', 'image_path'],
-  ['custom_module_items', 'cover_path']
+  ['custom_module_items', 'cover_path'],
 ]
 const JSON_IMAGE_COLS: Array<[string, string]> = [
   ['notes', 'images'],
@@ -62,7 +63,8 @@ const JSON_IMAGE_COLS: Array<[string, string]> = [
   ['game_reviews', 'images'],
   ['movie_episodes', 'images'],
   ['book_chapters', 'images'],
-  ['game_levels', 'images']
+  ['game_levels', 'images'],
+  ['people', 'photo_paths'],
 ]
 
 export interface BackupStats {
@@ -188,7 +190,10 @@ export function imageInventory(): Record<string, number> {
  * 构建单 zip 备份到临时文件，返回 { zipPath, imageCount }。
  * zip 结构：data.json（DEFLATE）+ images/<相对路径>（STORE），与 Flutter 完全一致。
  */
-export function buildBackupZip(peerImages?: Record<string, number>): { zipPath: string; imageCount: number } {
+export function buildBackupZip(peerImages?: Record<string, number>): {
+  zipPath: string
+  imageCount: number
+} {
   const rows = collectRows()
   const imagePaths = [...collectImagePaths(rows)].filter((imagePath) => {
     if (!peerImages) return true
@@ -207,10 +212,16 @@ export function buildBackupZip(peerImages?: Record<string, number>): { zipPath: 
     userInfo: {
       nickname: prefs.get('nickname', ''),
       motto: prefs.get('motto', ''),
-      avatarPath: prefs.get('avatarPath', '')
+      avatarPath: prefs.get('avatarPath', ''),
     },
     sharedPrefs: {},
-    data: rows
+    // LAN 全量快照顺带携带删除墓碑，使硬删除可跨设备传播
+    tombstones: tableExists(getDb(), 'sync_tombstones')
+      ? getDb()
+          .prepare('SELECT entity_id, entity_type, deleted_at, client_id FROM sync_tombstones')
+          .all()
+      : [],
+    data: rows,
   }
 
   const zip = new AdmZip()
@@ -232,14 +243,19 @@ export function buildBackupZip(peerImages?: Record<string, number>): { zipPath: 
 
   const zipPath = path.join(
     os.tmpdir(),
-    `mooknote_backup_temp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.zip`
+    `mooknote_backup_temp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.zip`,
   )
   zip.writeZip(zipPath)
   return { zipPath, imageCount }
 }
 
 function tableColumns(table: string): Set<string> {
-  return new Set(getDb().prepare(`PRAGMA table_info(${table})`).all().map((c: any) => c.name))
+  return new Set(
+    getDb()
+      .prepare(`PRAGMA table_info(${table})`)
+      .all()
+      .map((c: any) => c.name),
+  )
 }
 
 function remapSingle(row: Record<string, any>, col: string, map: Map<string, string>): void {
@@ -258,7 +274,7 @@ function remapJsonList(row: Record<string, any>, col: string, map: Map<string, s
     const list = JSON.parse(raw)
     if (!Array.isArray(list)) return
     const next = list.map((p: unknown) =>
-      typeof p === 'string' && p ? map.get(toRelativeImagePath(p)) ?? p : p
+      typeof p === 'string' && p ? (map.get(toRelativeImagePath(p)) ?? p) : p,
     )
     row[col] = JSON.stringify(next)
   } catch {
@@ -279,8 +295,8 @@ function remapDataJson(row: Record<string, any>, map: Map<string, string>): void
       } else if (Array.isArray(v)) {
         obj[k] = v.map((e) =>
           typeof e === 'string' && e.replaceAll('\\', '/').includes('/images/')
-            ? map.get(toRelativeImagePath(e)) ?? e
-            : e
+            ? (map.get(toRelativeImagePath(e)) ?? e)
+            : e,
         )
         changed = true
       }
@@ -299,23 +315,43 @@ export function restoreFromZip(zipPath: string): RestoreResult {
   try {
     zip = new AdmZip(zipPath)
   } catch (e) {
-    return { success: false, error: `无法打开备份文件：${String(e)}`, imageCount: 0, imageFailures: 0 }
+    return {
+      success: false,
+      error: `无法打开备份文件：${String(e)}`,
+      imageCount: 0,
+      imageFailures: 0,
+    }
   }
 
   const dataEntry = zip.getEntry('data.json')
   if (!dataEntry) {
-    return { success: false, error: '备份文件中没有找到数据文件', imageCount: 0, imageFailures: 0 }
+    return {
+      success: false,
+      error: '备份文件中没有找到数据文件',
+      imageCount: 0,
+      imageFailures: 0,
+    }
   }
 
   let backup: any
   try {
     backup = JSON.parse(dataEntry.getData().toString('utf-8'))
   } catch (e) {
-    return { success: false, error: `数据文件解析失败：${String(e)}`, imageCount: 0, imageFailures: 0 }
+    return {
+      success: false,
+      error: `数据文件解析失败：${String(e)}`,
+      imageCount: 0,
+      imageFailures: 0,
+    }
   }
   const data: Record<string, any[]> = backup?.data
   if (!data || typeof data !== 'object') {
-    return { success: false, error: '无效的备份文件格式', imageCount: 0, imageFailures: 0 }
+    return {
+      success: false,
+      error: '无效的备份文件格式',
+      imageCount: 0,
+      imageFailures: 0,
+    }
   }
 
   // 图片解压到暂存目录，登记 相对路径 → 正式绝对路径
@@ -340,7 +376,12 @@ export function restoreFromZip(zipPath: string): RestoreResult {
     }
   } catch (e) {
     fs.rmSync(stagingDir, { recursive: true, force: true })
-    return { success: false, error: `图片解压失败：${String(e)}`, imageCount, imageFailures: 0 }
+    return {
+      success: false,
+      error: `图片解压失败：${String(e)}`,
+      imageCount,
+      imageFailures: 0,
+    }
   }
 
   const db = getDb()
@@ -378,7 +419,7 @@ export function restoreFromZip(zipPath: string): RestoreResult {
           // 标签表冲突忽略（与 Flutter 一致）
           const orIgnore = table === 'tags' ? ' OR IGNORE' : ''
           db.prepare(
-            `INSERT${orIgnore} INTO ${table} (${keys.join(', ')}) VALUES (${placeholders})`
+            `INSERT${orIgnore} INTO ${table} (${keys.join(', ')}) VALUES (${placeholders})`,
           ).run(...keys.map((k) => row[k]))
         }
       }
@@ -387,7 +428,12 @@ export function restoreFromZip(zipPath: string): RestoreResult {
   } catch (e) {
     db.pragma('foreign_keys = ON')
     fs.rmSync(stagingDir, { recursive: true, force: true })
-    return { success: false, error: `数据库恢复失败：${String(e)}`, imageCount, imageFailures: 0 }
+    return {
+      success: false,
+      error: `数据库恢复失败：${String(e)}`,
+      imageCount,
+      imageFailures: 0,
+    }
   }
   db.pragma('foreign_keys = ON')
 
@@ -421,19 +467,20 @@ export function restoreFromZip(zipPath: string): RestoreResult {
     success: true,
     stats: buildStats(data),
     imageCount,
-    imageFailures
+    imageFailures,
   }
 }
 
 function tableExists(db: ReturnType<typeof getDb>, table: string): boolean {
-  const row = db
-    .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
-    .get(table)
+  const row = db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`).get(table)
   return !!row
 }
 
 /** LWW：只有远端时间戳严格更新时才覆盖；相同时间戳是同一版本，跳过重复写入 */
-export function remoteRowWins(localTs: string | null | undefined, remoteTs: string | null | undefined): boolean {
+export function remoteRowWins(
+  localTs: string | null | undefined,
+  remoteTs: string | null | undefined,
+): boolean {
   if (!remoteTs) return false
   if (!localTs) return true
   const lt = Date.parse(localTs)
@@ -459,22 +506,42 @@ export function restoreMergeFromZip(zipPath: string): RestoreResult {
   try {
     zip = new AdmZip(zipPath)
   } catch (e) {
-    return { success: false, error: `无法打开备份文件：${String(e)}`, imageCount: 0, imageFailures: 0 }
+    return {
+      success: false,
+      error: `无法打开备份文件：${String(e)}`,
+      imageCount: 0,
+      imageFailures: 0,
+    }
   }
 
   const dataEntry = zip.getEntry('data.json')
   if (!dataEntry) {
-    return { success: false, error: '备份文件中没有找到数据文件', imageCount: 0, imageFailures: 0 }
+    return {
+      success: false,
+      error: '备份文件中没有找到数据文件',
+      imageCount: 0,
+      imageFailures: 0,
+    }
   }
   let backup: any
   try {
     backup = JSON.parse(dataEntry.getData().toString('utf-8'))
   } catch (e) {
-    return { success: false, error: `数据文件解析失败：${String(e)}`, imageCount: 0, imageFailures: 0 }
+    return {
+      success: false,
+      error: `数据文件解析失败：${String(e)}`,
+      imageCount: 0,
+      imageFailures: 0,
+    }
   }
   const data: Record<string, any[]> = backup?.data
   if (!data || typeof data !== 'object') {
-    return { success: false, error: '无效的备份文件格式', imageCount: 0, imageFailures: 0 }
+    return {
+      success: false,
+      error: '无效的备份文件格式',
+      imageCount: 0,
+      imageFailures: 0,
+    }
   }
 
   const stagingDir = path.join(os.tmpdir(), `mooknote_merge_${Date.now()}`)
@@ -497,11 +564,29 @@ export function restoreMergeFromZip(zipPath: string): RestoreResult {
     }
   } catch (e) {
     fs.rmSync(stagingDir, { recursive: true, force: true })
-    return { success: false, error: `图片解压失败：${String(e)}`, imageCount, imageFailures: 0 }
+    return {
+      success: false,
+      error: `图片解压失败：${String(e)}`,
+      imageCount,
+      imageFailures: 0,
+    }
   }
 
   const db = getDb()
   let merged = 0
+  // 本地删除墓碑：type|id → deleted_at，阻止对端旧快照把已删行插回来
+  const localTombs = new Map<string, string>()
+  if (tableExists(db, 'sync_tombstones')) {
+    for (const r of db
+      .prepare('SELECT entity_id, entity_type, deleted_at FROM sync_tombstones')
+      .all() as {
+      entity_id: string
+      entity_type: string
+      deleted_at: string
+    }[]) {
+      localTombs.set(`${r.entity_type}|${r.entity_id}`, r.deleted_at)
+    }
+  }
   db.pragma('foreign_keys = OFF')
   try {
     const tx = db.transaction(() => {
@@ -518,28 +603,33 @@ export function restoreMergeFromZip(zipPath: string): RestoreResult {
         // 一次性读出本地 id → 时间戳，避免对每个远端行都执行一次 SELECT（大数据量下的主要耗时）
         const localTs = new Map<string, unknown>()
         if (tsColumn) {
-          const localRows = db
-            .prepare(`SELECT id, ${tsColumn} AS ts FROM ${table}`)
-            .all() as { id: string; ts: unknown }[]
+          const localRows = db.prepare(`SELECT id, ${tsColumn} AS ts FROM ${table}`).all() as {
+            id: string
+            ts: unknown
+          }[]
           for (const r of localRows) localTs.set(String(r.id), r.ts)
         } else {
-          const localRows = db.prepare(`SELECT id FROM ${table}`).all() as { id: string }[]
+          const localRows = db.prepare(`SELECT id FROM ${table}`).all() as {
+            id: string
+          }[]
           for (const r of localRows) localTs.set(String(r.id), true)
         }
 
         // 列集合（经表结构过滤后）在同表内通常一致，按列签名缓存预编译语句，避免每行重新 prepare
-        const stmtCache = new Map<string, { stmt: import('better-sqlite3').Statement; columns: string[] }>()
+        const stmtCache = new Map<
+          string,
+          { stmt: import('better-sqlite3').Statement; columns: string[] }
+        >()
         const stmtFor = (columns: string[]) => {
           const signature = columns.join('|')
           let cached = stmtCache.get(signature)
           if (!cached) {
             const quoted = columns.map((c) => `"${c}"`).join(', ')
             const placeholders = columns.map(() => '?').join(', ')
-            // 不同列集合需要独立语句，bind 占位符数量不同
-            const prepared = db
-              .prepare(
-                `INSERT ${table === 'tags' ? 'OR IGNORE' : 'OR REPLACE'} INTO ${table} (${quoted}) VALUES (${placeholders})`
-              )
+            // tags 与其他表一样走 OR REPLACE，能否覆盖由上面的 updated_at LWW 裁决
+            const prepared = db.prepare(
+              `INSERT OR REPLACE INTO ${table} (${quoted}) VALUES (${placeholders})`,
+            )
             cached = { stmt: prepared, columns }
             stmtCache.set(signature, cached)
           }
@@ -569,17 +659,68 @@ export function restoreMergeFromZip(zipPath: string): RestoreResult {
           }
           if (!isNew && !tsColumn) continue // 无时间戳关联表：只补不覆盖
 
+          // 本地已硬删且有墓碑：远端行严格新于删除时间才视为「重建」接受，
+          // 同时清除本地墓碑；否则保持删除，防止旧快照复活
+          const tombTs = localTombs.get(`${table}|${String(id)}`)
+          if (tombTs !== undefined) {
+            const incomingTs = tsColumn ? Date.parse(String(row[tsColumn] ?? '')) : NaN
+            if (Number.isNaN(incomingTs) || incomingTs <= Date.parse(tombTs)) continue
+            db.prepare('DELETE FROM sync_tombstones WHERE entity_type = ? AND entity_id = ?').run(
+              table,
+              String(id),
+            )
+            localTombs.delete(`${table}|${String(id)}`)
+          }
+
           const prepared = stmtFor(keys)
           prepared.stmt.run(...prepared.columns.map((k) => row[k]))
           merged++
         }
+      }
+
+      // 应用远端墓碑：本地行不比删除时间更新则删除，并在本地落墓碑，
+      // 防止第三方对端的更旧快照再次复活该行
+      const remoteTombs = Array.isArray(backup.tombstones)
+        ? (backup.tombstones as Record<string, unknown>[])
+        : []
+      for (const t of remoteTombs) {
+        const tId = String(t['entity_id'] ?? '')
+        const tType = String(t['entity_type'] ?? '')
+        const tTs = String(t['deleted_at'] ?? '')
+        if (!tId || !tType || !tTs || !tableExists(db, tType) || !tableColumns(tType).has('id')) {
+          continue
+        }
+        const existing = db.prepare(`SELECT id FROM ${tType} WHERE id = ?`).get(tId)
+        if (existing) {
+          const tCol = tsColumnFor(tType)
+          if (!tCol) continue
+          const localRow = db
+            .prepare(`SELECT ${tCol} AS ts FROM ${tType} WHERE id = ?`)
+            .get(tId) as { ts?: string } | undefined
+          const localTsValue = localRow?.ts
+          if (
+            localTsValue &&
+            !Number.isNaN(Date.parse(localTsValue)) &&
+            Date.parse(localTsValue) > Date.parse(tTs)
+          ) {
+            continue // 本地行比远端删除更新，保留
+          }
+          db.prepare(`DELETE FROM ${tType} WHERE id = ?`).run(tId)
+          merged++
+        }
+        recordRemoteTomb(tType, tId, tTs, String(t['client_id'] ?? 'lan-peer'))
       }
     })
     tx()
   } catch (e) {
     db.pragma('foreign_keys = ON')
     fs.rmSync(stagingDir, { recursive: true, force: true })
-    return { success: false, error: `数据库合并失败：${String(e)}`, imageCount, imageFailures: 0 }
+    return {
+      success: false,
+      error: `数据库合并失败：${String(e)}`,
+      imageCount,
+      imageFailures: 0,
+    }
   }
   db.pragma('foreign_keys = ON')
 
@@ -596,7 +737,12 @@ export function restoreMergeFromZip(zipPath: string): RestoreResult {
   }
   fs.rmSync(stagingDir, { recursive: true, force: true })
 
-  return { success: true, stats: { 合并记录: merged, 图片: imageCount }, imageCount, imageFailures }
+  return {
+    success: true,
+    stats: { 合并记录: merged, 图片: imageCount },
+    imageCount,
+    imageFailures,
+  }
 }
 
 function buildStats(data: Record<string, any[]>): BackupStats {
@@ -619,7 +765,7 @@ function buildStats(data: Record<string, any[]>): BackupStats {
     people: '人物',
     playlists: '片单',
     custom_modules: '自定义模块',
-    custom_module_items: '自定义条目'
+    custom_module_items: '自定义条目',
   }
   const stats: BackupStats = {}
   for (const [k, label] of Object.entries(labels)) {
@@ -637,7 +783,12 @@ function buildStats(data: Record<string, any[]>): BackupStats {
 export function restoreFromShardDir(dirPath: string): RestoreResult {
   const dataZip = path.join(dirPath, 'data.zip')
   if (!fs.existsSync(dataZip)) {
-    return { success: false, error: '备份目录中缺少 data.zip', imageCount: 0, imageFailures: 0 }
+    return {
+      success: false,
+      error: '备份目录中缺少 data.zip',
+      imageCount: 0,
+      imageFailures: 0,
+    }
   }
   const tmpZip = path.join(os.tmpdir(), `mooknote_shard_${Date.now()}.zip`)
   try {
@@ -653,7 +804,12 @@ export function restoreFromShardDir(dirPath: string): RestoreResult {
     merged.writeZip(tmpZip)
     return restoreFromZip(tmpZip)
   } catch (e) {
-    return { success: false, error: `分片备份合并失败：${String(e)}`, imageCount: 0, imageFailures: 0 }
+    return {
+      success: false,
+      error: `分片备份合并失败：${String(e)}`,
+      imageCount: 0,
+      imageFailures: 0,
+    }
   } finally {
     try {
       fs.rmSync(tmpZip, { force: true })

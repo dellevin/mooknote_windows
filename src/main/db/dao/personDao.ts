@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { Database } from 'better-sqlite3'
 import { getDb } from '../index'
 import { parseStringList, encodeList, numOrNull, strOrNull } from '../util'
@@ -7,7 +8,7 @@ import type {
   PersonInput,
   PersonLink,
   PersonLinkWithPerson,
-  PersonWork
+  PersonWork,
 } from '../../../shared/types'
 import { recordTombstone } from '../../services/sync/syncTombstones'
 
@@ -21,6 +22,7 @@ interface PersonRow {
   occupation: string | null
   summary: string | null
   photo_path: string | null
+  photo_paths: string | null
   cover_offset: number
   is_deleted: number
   created_at: string
@@ -38,10 +40,11 @@ function rowToPerson(r: PersonRow): Person {
     occupation: parseStringList(r.occupation),
     summary: r.summary,
     photoPath: r.photo_path,
+    photoPaths: parseStringList(r.photo_paths),
     coverOffset: r.cover_offset ?? 0,
     isDeleted: r.is_deleted === 1,
     createdAt: r.created_at,
-    updatedAt: r.updated_at
+    updatedAt: r.updated_at,
   }
 }
 
@@ -53,7 +56,7 @@ class PersonDao {
   list(
     keyword = '',
     includeDeleted = false,
-    sort: 'updated' | 'created' | 'name' | 'birth' = 'updated'
+    sort: 'updated' | 'created' | 'name' | 'birth' = 'updated',
   ): Person[] {
     const where: string[] = []
     const params: unknown[] = []
@@ -71,7 +74,11 @@ class PersonDao {
           : 'updated_at DESC'
     const sql = `SELECT * FROM people ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
                  ORDER BY ${orderBy}`
-    const list = (this.db().prepare(sql).all(...params) as PersonRow[]).map(rowToPerson)
+    const list = (
+      this.db()
+        .prepare(sql)
+        .all(...params) as PersonRow[]
+    ).map(rowToPerson)
     if (sort === 'name') {
       list.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
     }
@@ -99,9 +106,9 @@ class PersonDao {
     this.db()
       .prepare(
         `INSERT INTO people (id,name,gender,birth_date,birth_place,alternate_names,occupation,
-          summary,photo_path,cover_offset,is_deleted,created_at,updated_at)
+          summary,photo_path,photo_paths,cover_offset,is_deleted,created_at,updated_at)
          VALUES (@id,@name,@gender,@birth_date,@birth_place,@alternate_names,@occupation,
-          @summary,@photo_path,@cover_offset,0,@created_at,@updated_at)`
+          @summary,@photo_path,@photo_paths,@cover_offset,0,@created_at,@updated_at)`,
       )
       .run({
         id: input.id,
@@ -113,9 +120,10 @@ class PersonDao {
         occupation: encodeList(input.occupation),
         summary: strOrNull(input.summary),
         photo_path: strOrNull(input.photoPath),
+        photo_paths: encodeList(input.photoPaths),
         cover_offset: input.coverOffset ?? 0,
         created_at: now,
-        updated_at: now
+        updated_at: now,
       })
     return this.getById(input.id)!
   }
@@ -125,7 +133,7 @@ class PersonDao {
       .prepare(
         `UPDATE people SET name=@name,gender=@gender,birth_date=@birth_date,birth_place=@birth_place,
           alternate_names=@alternate_names,occupation=@occupation,summary=@summary,
-          photo_path=@photo_path,cover_offset=@cover_offset,updated_at=@updated_at WHERE id=@id`
+          photo_path=@photo_path,photo_paths=@photo_paths,cover_offset=@cover_offset,updated_at=@updated_at WHERE id=@id`,
       )
       .run({
         id: input.id,
@@ -137,8 +145,9 @@ class PersonDao {
         occupation: encodeList(input.occupation),
         summary: strOrNull(input.summary),
         photo_path: strOrNull(input.photoPath),
+        photo_paths: encodeList(input.photoPaths),
         cover_offset: input.coverOffset ?? 0,
-        updated_at: new Date().toISOString()
+        updated_at: new Date().toISOString(),
       })
     return this.getById(input.id)!
   }
@@ -165,18 +174,75 @@ class PersonDao {
       db.prepare(`DELETE FROM people WHERE id=?`).run(id)
     })()
   }
+
+  // 从影视/书籍/游戏条目的人员名字 JSON 回填人物档案（与 tagDao.syncFromData 对齐：
+  // 只增不删不改；同名即视为已建档，回收站中的同名人物也不重建，尊重显式删除决定）
+  syncFromData(): number {
+    const db = this.db()
+    const sources: { table: string; column: string; role: string }[] = [
+      { table: 'movies', column: 'directors', role: '导演' },
+      { table: 'movies', column: 'writers', role: '编剧' },
+      { table: 'movies', column: 'actors', role: '演员' },
+      { table: 'books', column: 'authors', role: '作者' },
+      { table: 'books', column: 'translators', role: '译者' },
+      { table: 'games', column: 'developer', role: '开发者' },
+    ]
+    const existing = new Set(
+      (db.prepare('SELECT name FROM people').all() as { name: string }[]).map((r) => r.name),
+    )
+    // 名字 → 职业集合：同一人在不同条目里可能担任不同角色，合并去重
+    const roles = new Map<string, Set<string>>()
+    for (const src of sources) {
+      const rows = db
+        .prepare(
+          `SELECT ${src.column} AS json FROM ${src.table}
+           WHERE is_deleted = 0 AND ${src.column} IS NOT NULL AND ${src.column} != ''`,
+        )
+        .all() as { json: string | null }[]
+      for (const r of rows) {
+        for (const raw of parseStringList(r.json)) {
+          const name = raw.trim()
+          if (!name || existing.has(name)) continue
+          let set = roles.get(name)
+          if (!set) {
+            set = new Set()
+            roles.set(name, set)
+          }
+          set.add(src.role)
+        }
+      }
+    }
+    let added = 0
+    const txn = db.transaction(() => {
+      for (const [name, roleSet] of roles) {
+        this.insert({
+          id: randomUUID(),
+          name,
+          gender: null,
+          birthDate: null,
+          birthPlace: null,
+          alternateNames: [],
+          occupation: [...roleSet],
+          summary: null,
+          photoPath: null,
+          photoPaths: [],
+          coverOffset: 0,
+        })
+        added++
+      }
+    })
+    txn()
+    return added
+  }
 }
 
 export const personDao = new PersonDao()
 
 // ========== 作品 ↔ 人物关联 ==========
-const LINK_CFG: Record<
-  MediaKind,
-  { table: string; workCol: string }
-> = {
+const LINK_CFG: Record<MediaKind, { table: string; workCol: string }> = {
   movie: { table: 'movie_people', workCol: 'movie_id' },
   book: { table: 'book_people', workCol: 'book_id' },
-  game: { table: 'game_people', workCol: 'game_id' }
+  game: { table: 'game_people', workCol: 'game_id' },
 }
 
 interface LinkRow {
@@ -206,7 +272,7 @@ class PersonLinkDao {
                 p.name, p.photo_path, p.occupation
          FROM ${table} l JOIN people p ON p.id = l.person_id
          WHERE l.${workCol}=? AND p.is_deleted=0
-         ORDER BY l.role_type ASC, l.sort_order ASC`
+         ORDER BY l.role_type ASC, l.sort_order ASC`,
       )
       .all(workId) as LinkRow[]
     return rows.map((r) => ({
@@ -218,7 +284,7 @@ class PersonLinkDao {
       sortOrder: r.sort_order,
       name: r.name,
       photoPath: r.photo_path,
-      occupation: parseStringList(r.occupation)
+      occupation: parseStringList(r.occupation),
     }))
   }
 
@@ -232,15 +298,22 @@ class PersonLinkDao {
       const stmt = hasCharacter
         ? db.prepare(
             `INSERT INTO ${table} (id,${workCol},person_id,role_type,character_name,sort_order)
-             VALUES (?,?,?,?,?,?)`
+             VALUES (?,?,?,?,?,?)`,
           )
         : db.prepare(
             `INSERT INTO ${table} (id,${workCol},person_id,role_type,sort_order)
-             VALUES (?,?,?,?,?)`
+             VALUES (?,?,?,?,?)`,
           )
       links.forEach((l, i) => {
         if (hasCharacter)
-          stmt.run(l.id, workId, l.personId, l.roleType, strOrNull(l.characterName), l.sortOrder ?? i)
+          stmt.run(
+            l.id,
+            workId,
+            l.personId,
+            l.roleType,
+            strOrNull(l.characterName),
+            l.sortOrder ?? i,
+          )
         else stmt.run(l.id, workId, l.personId, l.roleType, l.sortOrder ?? i)
       })
     })()
@@ -255,7 +328,7 @@ class PersonLinkDao {
       workCol: string,
       mediaTable: string,
       coverCol: string,
-      hasCharacter: boolean
+      hasCharacter: boolean,
     ): void => {
       const charCol = hasCharacter ? 'l.character_name' : 'NULL'
       const rows = this.db()
@@ -266,7 +339,7 @@ class PersonLinkDao {
            FROM ${table} l
            JOIN ${mediaTable} m ON m.id = l.${workCol}
            WHERE l.person_id=?
-           ORDER BY l.sort_order ASC`
+           ORDER BY l.sort_order ASC`,
         )
         .all(personId) as {
         link_id: string
@@ -292,7 +365,7 @@ class PersonLinkDao {
           coverPath: r.cover_path,
           status: r.status,
           rating: numOrNull(r.rating),
-          isDeleted: r.is_deleted === 1
+          isDeleted: r.is_deleted === 1,
         })
       }
     }

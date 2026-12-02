@@ -23,8 +23,7 @@ export default defineConfig({
     build: {
       rollupOptions: {
         input: {
-          index: resolve('src/renderer/index.html'),
-          mpvControl: resolve('src/renderer/mpv-control.html')
+          index: resolve('src/renderer/index.html')
         },
         output: {
           manualChunks: {

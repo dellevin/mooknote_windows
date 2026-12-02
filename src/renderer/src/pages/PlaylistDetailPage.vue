@@ -8,7 +8,8 @@ import {
   NModal,
   NInput,
   NPopconfirm,
-  useDialog
+  useDialog,
+  useMessage
 } from 'naive-ui'
 import type {
   Playlist,
@@ -31,12 +32,17 @@ import PlaylistFormModal from '@/components/playlist/PlaylistFormModal.vue'
 const route = useRoute()
 const router = useRouter()
 const dialog = useDialog()
+const message = useMessage()
 
 const playlistId = String(route.params.id)
 const playlist = ref<Playlist | null>(null)
 const items = ref<PlaylistItemView[]>([])
 const loading = ref(false)
 const editShow = ref(false)
+const exporting = ref(false)
+const savingShare = ref(false)
+const previewShow = ref(false)
+const previewUrl = ref('')
 
 // 添加条目弹层
 type MediaPlaylistType = Exclude<PlaylistType, 'all'>
@@ -146,6 +152,45 @@ function askDelete(): void {
   })
 }
 
+async function exportShareImage(): Promise<void> {
+  if (!playlist.value || exporting.value) return
+  exporting.value = true
+  try {
+    const url = await window.mook.playlist.previewShare(playlist.value.id)
+    if (!url) {
+      message.error('片单不存在或已删除')
+      return
+    }
+    previewUrl.value = url
+    previewShow.value = true
+  } catch (error) {
+    message.error(`生成预览失败：${String(error)}`)
+  } finally {
+    exporting.value = false
+  }
+}
+
+async function savePreviewImage(): Promise<void> {
+  if (!playlist.value || savingShare.value) return
+  savingShare.value = true
+  try {
+    const savedPath = await window.mook.playlist.exportShare(playlist.value.id)
+    if (savedPath) {
+      previewShow.value = false
+      message.success('片单分享图已导出')
+    }
+  } catch (error) {
+    message.error(`导出失败：${String(error)}`)
+  } finally {
+    savingShare.value = false
+  }
+}
+
+function closeSharePreview(): void {
+  if (savingShare.value) return
+  previewShow.value = false
+}
+
 const updatedText = computed(() => {
   if (!playlist.value) return ''
   return playlist.value.updatedAt.slice(0, 10).replace(/-/g, '.')
@@ -205,6 +250,13 @@ const updatedText = computed(() => {
                 <p v-else class="desc desc-empty">这位用户很懒，还没有写简介</p>
                 <div class="actions">
                   <NButton type="primary" size="small" @click="openPicker">＋ 添加条目</NButton>
+                  <button class="hbtn export" type="button" :disabled="exporting" @click="exportShareImage">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                      stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />
+                    </svg>
+                    {{ exporting ? '正在生成预览…' : '导出分享图' }}
+                  </button>
                   <button class="hbtn edit" type="button" @click="editShow = true">编辑片单</button>
                   <button class="hbtn del" type="button" @click="askDelete">删除</button>
                 </div>
@@ -270,6 +322,28 @@ const updatedText = computed(() => {
         }
       "
     />
+
+    <!-- 分享图预览 -->
+    <NModal v-model:show="previewShow" :auto-focus="false" :mask-closable="!savingShare" @after-leave="previewUrl = ''">
+      <div class="share-preview">
+        <div class="share-head">
+          <div>
+            <h3>分享图预览</h3>
+            <p>确认内容和二维码无误后，再保存为 PNG。</p>
+          </div>
+          <button class="share-close" type="button" :disabled="savingShare" @click="closeSharePreview">×</button>
+        </div>
+        <div class="share-body">
+          <img v-if="previewUrl" :src="previewUrl" alt="片单分享图预览" />
+        </div>
+        <div class="share-footer">
+          <NButton size="small" :disabled="savingShare" @click="closeSharePreview">取消</NButton>
+          <NButton type="primary" size="small" :loading="savingShare" @click="savePreviewImage">
+            保存 PNG
+          </NButton>
+        </div>
+      </div>
+    </NModal>
 
     <!-- 添加条目 -->
     <NModal v-model:show="pickerShow" :auto-focus="false">
@@ -473,6 +547,16 @@ const updatedText = computed(() => {
   backdrop-filter: blur(4px);
   transition: background-color 0.15s, border-color 0.15s;
 }
+.hbtn.export {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.hbtn:disabled {
+  cursor: wait;
+  opacity: 0.58;
+}
 .hbtn:hover {
   background: rgba(255, 255, 255, 0.28);
   border-color: rgba(255, 255, 255, 0.75);
@@ -632,6 +716,69 @@ const updatedText = computed(() => {
 .rate-none {
   color: #b0b5bf;
   font-weight: 400;
+}
+
+/* ===== 分享图预览 ===== */
+.share-preview {
+  width: min(820px, 92vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface, #fff);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.28);
+}
+.share-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 20px 22px 14px;
+}
+.share-head h3 {
+  margin: 0 0 4px;
+  font-size: 17px;
+  color: var(--text-strong, #1f2329);
+}
+.share-head p {
+  margin: 0;
+  font-size: 12.5px;
+  color: #8a909c;
+}
+.share-close {
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 8px;
+  background: #f2f4f8;
+  color: #68707d;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+.share-close:hover {
+  background: #e7eaf0;
+  color: #1f2329;
+}
+.share-body {
+  flex: 1;
+  min-height: 0;
+  padding: 0 22px;
+  overflow: auto;
+  background: #f3f5f8;
+}
+.share-body img {
+  display: block;
+  width: 100%;
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.16);
+}
+.share-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 22px 18px;
 }
 
 /* ===== 添加条目弹层 ===== */

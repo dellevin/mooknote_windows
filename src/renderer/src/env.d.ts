@@ -16,6 +16,8 @@ import type {
   Review,
   ReviewInput,
   ReviewKind,
+  ReviewBrowseKind,
+  ReviewBrowseItem,
   MediaImage,
   BookExcerpt,
   ProgressEntry,
@@ -81,10 +83,11 @@ import type {
   PlayerFavorite,
   PlayerLibraryInput,
   PlayerMediaItem,
+  PlayerLocalSource,
   PlayerOnlineDetail,
   PlayerVodHistory,
   PlayerWatchRecord,
-  ProgressEntry
+  ProgressEntry,
 } from '@shared/types'
 
 interface MediaQuery {
@@ -124,7 +127,7 @@ interface MookApi {
       table: string,
       limit?: number,
       offset?: number,
-      search?: { column: string; keyword: string }
+      search?: { column: string; keyword: string },
     ) => Promise<{
       columns: string[]
       primaryKeys: string[]
@@ -138,22 +141,16 @@ interface MookApi {
       rows: Record<string, unknown>[]
       total: number
     }>
-    insert: (
-      table: string,
-      values: Record<string, string | null>
-    ) => Promise<number>
-    deleteRow: (
-      table: string,
-      pk: { name: string; value: unknown }[]
-    ) => Promise<number>
+    insert: (table: string, values: Record<string, string | null>) => Promise<number>
+    deleteRow: (table: string, pk: { name: string; value: unknown }[]) => Promise<number>
     updateCell: (
       table: string,
       column: string,
       value: unknown,
-      pk: { name: string; value: unknown }[]
+      pk: { name: string; value: unknown }[],
     ) => Promise<number>
     exec: (
-      sql: string
+      sql: string,
     ) => Promise<{ columns: string[]; rows: Record<string, unknown>[]; changes: number }>
   }
   prefs: {
@@ -190,6 +187,7 @@ interface MookApi {
   }
   review: {
     list: (kind: ReviewKind, parentId: string) => Promise<Review[]>
+    browse: (kind: ReviewBrowseKind) => Promise<ReviewBrowseItem[]>
     save: (kind: ReviewKind, input: ReviewInput, isNew: boolean) => Promise<boolean>
     remove: (kind: ReviewKind, id: string) => Promise<boolean>
     newId: () => Promise<string>
@@ -197,11 +195,7 @@ interface MookApi {
   }
   imageCollection: {
     list: (kind: 'poster' | 'screenshot', parentId: string) => Promise<MediaImage[]>
-    add: (
-      kind: 'poster' | 'screenshot',
-      parentId: string,
-      sub?: string
-    ) => Promise<MediaImage[]>
+    add: (kind: 'poster' | 'screenshot', parentId: string, sub?: string) => Promise<MediaImage[]>
     remove: (kind: 'poster' | 'screenshot', id: string) => Promise<boolean>
   }
   excerpt: {
@@ -218,7 +212,7 @@ interface MookApi {
       kind: ProgressKind,
       parentId: string,
       startNo: number,
-      count: number
+      count: number,
     ) => Promise<number>
     newId: () => Promise<string>
     pickImages: (kind: ProgressKind, parentId: string) => Promise<string[]>
@@ -232,10 +226,11 @@ interface MookApi {
     list: (
       keyword?: string,
       includeDeleted?: boolean,
-      sort?: 'updated' | 'created' | 'name' | 'birth'
+      sort?: 'updated' | 'created' | 'name' | 'birth',
     ) => Promise<Person[]>
     get: (id: string) => Promise<Person | null>
     names: () => Promise<string[]>
+    sync: () => Promise<number>
     create: (input: PersonInput) => Promise<Person>
     update: (input: PersonInput) => Promise<Person>
     softDelete: (id: string) => Promise<boolean>
@@ -243,14 +238,11 @@ interface MookApi {
     purge: (id: string) => Promise<boolean>
     newId: () => Promise<string>
     pickPhoto: (personId: string) => Promise<string | null>
-    tmdbCastPreview: (
-      tmdbId: number,
-      mediaType: 'movie' | 'tv'
-    ) => Promise<TmdbCastEntry[]>
+    tmdbCastPreview: (tmdbId: number, mediaType: 'movie' | 'tv') => Promise<TmdbCastEntry[]>
     importTmdbCast: (
       movieId: string,
       entries: TmdbCastEntry[],
-      picks: Record<string, string>
+      picks: Record<string, string>,
     ) => Promise<{ created: number; linked: number; skipped: number }>
     tmdbSearchPeople: (query: string) => Promise<TmdbPersonSearchItem[]>
     tmdbFetchPerson: (tmdbId: number, localPersonId: string) => Promise<TmdbPersonInfo>
@@ -269,7 +261,7 @@ interface MookApi {
     importTmdb: (
       movieId: string,
       tmdbId: number,
-      mediaType: 'movie' | 'tv'
+      mediaType: 'movie' | 'tv',
     ) => Promise<{ created: number; skipped: number }>
   }
   playlist: {
@@ -282,6 +274,8 @@ interface MookApi {
     purge: (id: string) => Promise<boolean>
     newId: () => Promise<string>
     items: (id: string) => Promise<PlaylistItemView[]>
+    previewShare: (id: string) => Promise<string | null>
+    exportShare: (id: string) => Promise<string | null>
     addItem: (playlistId: string, itemId: string) => Promise<boolean>
     removeItem: (playlistId: string, itemRowId: string) => Promise<boolean>
   }
@@ -345,9 +339,13 @@ interface MookApi {
     gallery: () => Promise<GalleryImage[]>
     home: () => Promise<HomeStats>
     randomMedia: () => Promise<HomeTimelineItem | null>
-    timeline: (offset?: number, limit?: number, kinds?: HomeTimelineKind[]) => Promise<HomeTimelinePage>
+    timeline: (
+      offset?: number,
+      limit?: number,
+      kinds?: HomeTimelineKind[],
+    ) => Promise<HomeTimelinePage>
     dayItems: (
-      day: string
+      day: string,
     ) => Promise<{ kind: string; id: string; title: string; cover: string | null }[]>
   }
   excel: {
@@ -371,34 +369,34 @@ interface MookApi {
     doubanSearch: (
       segment: 'mix' | 'book' | 'movie',
       query: string,
-      start: number
+      start: number,
     ) => Promise<{ results: DoubanSearchItem[]; total: number; start: number }>
     doubanDetail: (type: DoubanMediaType, id: string) => Promise<DoubanDetail>
     doubanImage: (url: string) => Promise<string | null>
     tmdbSearch: (
       query: string,
-      page: number
+      page: number,
     ) => Promise<{ results: TmdbSearchItem[]; page: number; totalPages: number }>
     tmdbDetail: (id: number, mediaType: 'movie' | 'tv') => Promise<TmdbDetail>
     bgmSearch: (
       query: string,
-      offset: number
+      offset: number,
     ) => Promise<{ results: BgmSearchItem[]; total: number }>
     bgmDetail: (id: number) => Promise<BgmDetail>
     downloadImage: (
       url: string,
       source: 'tmdb' | 'bgm' | 'vip' | 'douban',
       category: 'movies' | 'books' | 'games',
-      entityId: string
+      entityId: string,
     ) => Promise<string | null>
     vipTokenCheck: (
       token: string,
-      type: 'movie' | 'book'
+      type: 'movie' | 'book',
     ) => Promise<{ valid: boolean; message: string }>
     vipSearch: (
       kind: 'movie' | 'book',
       query: string,
-      page: number
+      page: number,
     ) => Promise<{
       results: {
         id: string
@@ -436,10 +434,10 @@ interface MookApi {
     upload: () => Promise<SyncOutcome>
     download: () => Promise<SyncOutcome>
     onDownloadProgress: (
-      cb: (p: { received: number; total: number; percent: number }) => void
+      cb: (p: { received: number; total: number; percent: number }) => void,
     ) => () => void
     onUploadProgress: (
-      cb: (p: { received: number; total: number; percent: number; stage: string }) => void
+      cb: (p: { received: number; total: number; percent: number; stage: string }) => void,
     ) => () => void
     lastSync: () => Promise<string>
   }
@@ -448,7 +446,9 @@ interface MookApi {
     download: () => Promise<IncSyncResult>
     restore: () => Promise<IncSyncResult>
     forcePush: () => Promise<IncSyncResult>
-    info: (fetchRemoteVersion?: boolean) => Promise<{ lastSync: string; manifestVersion: number | null }>
+    info: (
+      fetchRemoteVersion?: boolean,
+    ) => Promise<{ lastSync: string; manifestVersion: number | null }>
     onProgress: (cb: (p: IncSyncProgress) => void) => () => void
   }
   tag: {
@@ -487,9 +487,7 @@ interface MookApi {
     cloudTest: () => Promise<{ ok: boolean; message: string }>
     enginesScan: (force?: boolean) => Promise<EngineScanResult>
     engineOpenDir: () => Promise<{ ok: boolean; error: string }>
-    overlayInit: (
-      displayId: string
-    ) => Promise<{
+    overlayInit: (displayId: string) => Promise<{
       dataUrl: string
       scaleFactor: number
       pixels: { width: number; height: number } | null
@@ -500,9 +498,7 @@ interface MookApi {
   }
   shot: {
     capture: () => Promise<{ canceled: boolean; lines: OcrLine[] | null }>
-    overlayInit: (
-      displayId: string
-    ) => Promise<{
+    overlayInit: (displayId: string) => Promise<{
       dataUrl: string
       scaleFactor: number
       pixels: { width: number; height: number } | null
@@ -526,7 +522,7 @@ interface MookApi {
   color: {
     capture: () => Promise<{ canceled: boolean; color: PickedColor | null }>
     overlayInit: (
-      displayId: string
+      displayId: string,
     ) => Promise<{ dataUrl: string; pixels: { width: number; height: number } | null } | null>
     overlayPick: (color: PickedColor) => Promise<{ ok: boolean }>
     overlayCancel: () => Promise<{ ok: boolean }>
@@ -546,9 +542,22 @@ interface MookApi {
     closeWindow: () => Promise<boolean>
     pickLocal: () => Promise<PlayerMediaItem[]>
     pickFolder: () => Promise<PlayerMediaItem[]>
+    prepareLocal: (filePath: string) => Promise<PlayerLocalSource>
+    releaseLocal: () => Promise<void>
     onlineReady: () => Promise<boolean>
-    onlineSearch: (keyword: string, page: number) => Promise<{
-      results: Array<{ id: string; title: string; cover: string; subtitle: string; extra: string; remark?: string; blurb?: string }>
+    onlineSearch: (
+      keyword: string,
+      page: number,
+    ) => Promise<{
+      results: Array<{
+        id: string
+        title: string
+        cover: string
+        subtitle: string
+        extra: string
+        remark?: string
+        blurb?: string
+      }>
       page: number
       totalPages: number
     }>
@@ -562,7 +571,7 @@ interface MookApi {
       episodeName: string,
       position: number,
       duration: number,
-      finished: boolean
+      finished: boolean,
     ) => Promise<void>
     watchHistory: () => Promise<PlayerVodHistory[]>
     watchDeleteVod: (vodId: string) => Promise<void>
@@ -573,7 +582,7 @@ interface MookApi {
     libAddMovie: (
       input: PlayerLibraryInput,
       mode: 'create' | 'overwrite',
-      targetId?: string
+      targetId?: string,
     ) => Promise<{ movieId: string; mode: 'create' | 'overwrite'; duplicates: Movie[] }>
     libSearchMovies: (keyword: string) => Promise<Movie[]>
     libEpisodes: (movieId: string) => Promise<ProgressEntry[]>
@@ -582,7 +591,7 @@ interface MookApi {
       vodId: string,
       sourceName: string,
       movieId: string,
-      episodeNames: string[]
+      episodeNames: string[],
     ) => Promise<PlayerBatchLinkResult>
     linkList: (vodId: string) => Promise<PlayerEpisodeLink[]>
     linkSave: (
@@ -590,87 +599,16 @@ interface MookApi {
       sourceName: string,
       episodeName: string,
       movieId: string,
-      episodeId: string
+      episodeId: string,
     ) => Promise<void>
     linkRemove: (vodId: string, sourceName: string, episodeName: string) => Promise<void>
-    linkMarkWatched: (
-      vodId: string,
-      sourceName: string,
-      episodeName: string
-    ) => Promise<boolean>
+    linkMarkWatched: (vodId: string, sourceName: string, episodeName: string) => Promise<boolean>
     onStateChanged: (cb: (open: boolean) => void) => () => void
-  }
-  mpv: {
-    available: () => Promise<{ available: boolean; hint: string }>
-    start: (
-      file: string,
-      rect: { x: number; y: number; width: number; height: number }
-    ) => Promise<boolean>
-    hostExitFullscreen: (rect: {
-      x: number
-      y: number
-      width: number
-      height: number
-    }) => Promise<void>
-    quit: () => Promise<void>
-    load: (file: string) => Promise<void>
-    play: () => Promise<void>
-    pause: () => Promise<void>
-    toggle: () => Promise<void>
-    stop: () => Promise<void>
-    seek: (seconds: number, mode?: 'absolute' | 'relative') => Promise<void>
-    setVolume: (v01: number) => Promise<void>
-    setSpeed: (rate: number) => Promise<void>
-    setMute: (mute: boolean) => Promise<void>
-    osd: (text: string, durationMs?: number) => Promise<void>
-    controlAttach: (rect: {
-      x: number
-      y: number
-      width: number
-      height: number
-    }) => Promise<void>
-    controlDetach: () => Promise<void>
-    controlRelocate: (rect: {
-      x: number
-      y: number
-      width: number
-      height: number
-    }) => Promise<void>
-    controlEnter: (rect: { x: number; y: number; width: number; height: number }) => Promise<void>
-    controlExit: (rect: { x: number; y: number; width: number; height: number }) => Promise<void>
-    controlVisibility: (hidden: boolean) => Promise<void>
-    controlMouseMove: () => Promise<void>
-    controlPrev: () => Promise<void>
-    controlNext: () => Promise<void>
-    controlExitFullscreen: () => Promise<void>
-    overlayBegin: () => Promise<void>
-    overlayEnd: () => Promise<void>
-    screenshot: (filePath: string) => Promise<void>
-    status: () => Promise<{
-      position: number
-      duration: number
-      paused: boolean
-      volume: number
-      fileName: string
-    }>
-    recentLog: () => Promise<string>
-    getProp: (name: string) => Promise<unknown>
-    onStatus: (cb: (status: unknown) => void) => () => void
-    onEnded: (cb: () => void) => () => void
-    onError: (cb: (message: string) => void) => () => void
-    onLog: (cb: (line: string) => void) => () => void
-    onControlMouseMove: (cb: () => void) => () => void
-    onControlPrev: (cb: () => void) => () => void
-    onControlNext: (cb: () => void) => () => void
-    onControlExitFullscreen: (cb: () => void) => () => void
-    onControlMode: (cb: (mode: 'fullscreen' | 'windowed') => void) => () => void
   }
   playerUtil: {
     showItem: (filePath: string) => Promise<void>
     copyText: (text: string) => Promise<void>
     saveScreenshot: (dataUrl: string, defaultName: string) => Promise<string | null>
-    pickScreenshotPath: (defaultName: string) => Promise<string | null>
-    openMpvConfig: () => Promise<boolean>
   }
   reader: {
     open: () => Promise<boolean>
@@ -681,11 +619,7 @@ interface MookApi {
     list: () => Promise<ReaderBook[]>
     import: () => Promise<{ imported: number; failed: string[] }>
     delete: (id: string) => Promise<boolean>
-    rename: (
-      id: string,
-      title: string,
-      author: string
-    ) => Promise<ReaderBook | null>
+    rename: (id: string, title: string, author: string) => Promise<ReaderBook | null>
     openBook: (id: string, targetCfi?: string) => Promise<boolean>
     bookUrl: (id: string, targetCfi?: string) => Promise<string | null>
     backShelf: () => Promise<boolean>
@@ -706,7 +640,7 @@ interface MookApi {
         remove: boolean
         detail: { cfi: string; content: string; percentage: number }
         chapterTitle: string | null
-      }
+      },
     ) => Promise<{ id: string; action: 'added' | 'removed' }>
     removeBookmark: (bookId: string, cfi: string) => Promise<boolean>
     saveAnnotation: (payload: {
@@ -720,13 +654,13 @@ interface MookApi {
     }) => Promise<ReaderAnnotation>
     updateAnnotation: (
       id: string,
-      patch: { type?: string; color?: string | null; note?: string | null }
+      patch: { type?: string; color?: string | null; note?: string | null },
     ) => Promise<boolean>
     removeAnnotation: (id: string) => Promise<boolean>
     getAnnotation: (id: string) => Promise<ReaderAnnotation | null>
     listCategories: () => Promise<ReaderCategory[]>
     addCategory: (
-      name: string
+      name: string,
     ) => Promise<{ ok: boolean; category?: ReaderCategory; error?: string }>
     renameCategory: (id: string, name: string) => Promise<boolean>
     deleteCategory: (id: string) => Promise<boolean>
@@ -735,9 +669,7 @@ interface MookApi {
     exportBackup: () => Promise<{ ok: boolean; path?: string; error?: string }>
     importBackup: () => Promise<{ ok: boolean; books?: number; error?: string }>
     setBookCategories: (bookId: string, categoryIds: string[]) => Promise<boolean>
-    onHostEvent: (
-      cb: (name: string, data: unknown) => void
-    ) => () => void
+    onHostEvent: (cb: (name: string, data: unknown) => void) => () => void
   }
   readerHost: {
     event: (name: string, data: unknown) => void

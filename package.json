@@ -41,11 +41,13 @@
         "to": "reader"
       },
       {
-        "from": "resources/mpv",
-        "to": "mpv",
+        "from": "resources/ffmpeg",
+        "to": "ffmpeg",
         "filter": [
-          "mpv.exe",
-          "mpv/**/*"
+          "ffmpeg.exe",
+          "ffprobe.exe",
+          "README.md",
+          "LICENSE.txt"
         ]
       }
     ],
@@ -80,6 +82,9 @@
     "hls.js": "^1.7.4",
     "iconv-lite": "^0.7.3",
     "marked": "^18.1.2",
+    "pinyin-pro": "^3.29.5",
+    "qrcode": "^1.5.4",
+    "sharp": "^0.35.6",
     "undici": "^6.29.1",
     "uuid": "^11.1.0",
     "vditor": "^4.0.1"
@@ -89,6 +94,7 @@
     "@types/adm-zip": "^0.5.8",
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.10.2",
+    "@types/qrcode": "^1.5.6",
     "@types/uuid": "^10.0.0",
     "@vitejs/plugin-vue": "^5.2.1",
     "electron": "^33.3.1",

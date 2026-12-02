@@ -4,6 +4,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 
 const files = new Map<string, string>()
+const hlsSessions = new Map<string, string>()
 let server: http.Server | null = null
 let port = 0
 
@@ -17,8 +18,9 @@ const MIME: Record<string, string> = {
   '.mkv': 'video/x-matroska',
   '.avi': 'video/x-msvideo',
   '.flv': 'video/x-flv',
-  '.ts': 'video/mp2t',
-  '.m2ts': 'video/mp2t'
+  '.m2ts': 'video/mp2t',
+  '.m3u8': 'application/vnd.apple.mpegurl',
+  '.ts': 'video/mp2t'
 }
 
 function cors(res: http.ServerResponse): void {
@@ -59,6 +61,26 @@ function serveLocal(req: http.IncomingMessage, res: http.ServerResponse, token: 
     'Content-Range': `bytes ${start}-${end}/${stat.size}`
   })
   fs.createReadStream(filePath, { start, end }).pipe(res)
+}
+
+function serveHls(res: http.ServerResponse, sessionId: string, fileName: string): void {
+  const dir = hlsSessions.get(sessionId)
+  if (!dir || !/^[a-zA-Z0-9._-]+$/.test(fileName)) {
+    res.writeHead(404).end()
+    return
+  }
+  const filePath = path.join(dir, fileName)
+  if (!fs.existsSync(filePath)) {
+    res.writeHead(404, { 'Cache-Control': 'no-store' }).end()
+    return
+  }
+  cors(res)
+  res.writeHead(200, {
+    'Content-Type': MIME[path.extname(fileName).toLowerCase()] ?? 'application/octet-stream',
+    'Content-Length': fs.statSync(filePath).size,
+    'Cache-Control': fileName.endsWith('.m3u8') ? 'no-store' : 'public, max-age=31536000, immutable'
+  })
+  fs.createReadStream(filePath).pipe(res)
 }
 
 function rewriteManifest(text: string, sourceUrl: string, baseUrl: string): string {
@@ -135,6 +157,11 @@ export async function startPlayerServer(): Promise<number> {
       serveLocal(req, res, url.pathname.slice('/local/'.length))
       return
     }
+    const hlsMatch = /^\/hls\/([^/]+)\/([^/]+)$/.exec(url.pathname)
+    if (hlsMatch) {
+      serveHls(res, hlsMatch[1], hlsMatch[2])
+      return
+    }
     if (url.pathname === '/remote') {
       void proxyRemote(req, res, url).catch((error) => {
         if (!res.headersSent) res.writeHead(502)
@@ -165,4 +192,14 @@ export async function registerLocalVideo(filePath: string): Promise<string> {
 export async function proxyHlsUrl(remoteUrl: string): Promise<string> {
   const playerPort = await startPlayerServer()
   return `http://127.0.0.1:${playerPort}/remote?url=${encodeURIComponent(remoteUrl)}`
+}
+
+export async function registerHlsSession(sessionId: string, dir: string): Promise<string> {
+  const playerPort = await startPlayerServer()
+  hlsSessions.set(sessionId, dir)
+  return `http://127.0.0.1:${playerPort}/hls/${sessionId}/index.m3u8`
+}
+
+export function unregisterHlsSession(sessionId: string): void {
+  hlsSessions.delete(sessionId)
 }

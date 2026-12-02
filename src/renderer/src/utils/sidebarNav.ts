@@ -21,23 +21,25 @@ export const SIDEBAR_GROUPS: SidebarNavGroupDef[] = [
       { id: '/movies', label: '影视' },
       { id: '/books', label: '阅读' },
       { id: '/games', label: '游戏' },
-      { id: '/notes', label: '笔记' }
-    ]
+      { id: '/notes', label: '笔记' },
+    ],
   },
   {
     id: 'explore',
     title: '探索',
     items: [
       { id: '/playlists', label: '片单' },
-      { id: '/calendar', label: '日历' },
+      { id: '/book-excerpts', label: '书摘' },
       { id: '/tags', label: '标签' },
       { id: '/people', label: '人物' },
+      { id: '/reviews', label: '影评 / 书评' },
+      { id: '/calendar', label: '书影日历' },
       { id: '/gallery', label: '图库' },
       { id: '/custom', label: '自定义' },
       { id: '/tools', label: '工具栏' },
-      { id: '/bin', label: '回收站' }
-    ]
-  }
+      { id: '/bin', label: '回收站' },
+    ],
+  },
 ]
 
 interface SidebarNavPrefs {
@@ -73,14 +75,14 @@ function mergedIds(groupId: string): string[] {
 function persist(): void {
   void window.mook.prefs.set(PREFS_KEY, {
     hidden: [...hidden.value],
-    order: JSON.parse(JSON.stringify(order.value))
+    order: JSON.parse(JSON.stringify(order.value)),
   } satisfies SidebarNavPrefs)
 }
 
 export async function loadSidebarNav(): Promise<void> {
   const p = (await window.mook.prefs.get(PREFS_KEY, {
     hidden: [],
-    order: {}
+    order: {},
   })) as SidebarNavPrefs | null
   hidden.value = p?.hidden ?? []
   order.value = p?.order ?? {}
@@ -106,9 +108,7 @@ export function isNavHidden(id: string): boolean {
 export function setNavHidden(id: string, value: boolean): void {
   const has = hidden.value.includes(id)
   if (value === has) return
-  hidden.value = value
-    ? [...hidden.value, id]
-    : hidden.value.filter((x) => x !== id)
+  hidden.value = value ? [...hidden.value, id] : hidden.value.filter((x) => x !== id)
   persist()
 }
 

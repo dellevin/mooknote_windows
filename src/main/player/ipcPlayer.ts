@@ -4,7 +4,8 @@ import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { prefs } from '../prefs'
 import { vipMoviePlayInfo, vipSearch, vipTokenCheck } from '../services/onlineSearch'
 import { proxyHlsUrl, registerLocalVideo } from './playerServer'
-import { closePlayerWindow, focusPlayerWindow, isPlayerOpen, openPlayerWindow } from './playerWindow'
+import { closePlayerWindow, focusPlayerWindow, isPlayerOpen, openPlayerWindow, setPlayerWindowClosedHook } from './playerWindow'
+import { prepareLocalPlayback, releaseLocalPlayback } from './localMedia'
 import {
   clearWatchHistory,
   deleteVodHistory,
@@ -62,6 +63,7 @@ async function toMediaItem(filePath: string): Promise<PlayerMediaItem> {
 }
 
 export function registerPlayerIpc(): void {
+  setPlayerWindowClosedHook(() => void releaseLocalPlayback())
   ipcMain.handle('player:open', () => {
     openPlayerWindow()
     return true
@@ -69,6 +71,8 @@ export function registerPlayerIpc(): void {
   ipcMain.handle('player:focus', () => focusPlayerWindow())
   ipcMain.handle('player:is-open', () => isPlayerOpen())
   ipcMain.handle('player:close-window', () => closePlayerWindow())
+  ipcMain.handle('player:prepare-local', (_event, filePath: string) => prepareLocalPlayback(filePath))
+  ipcMain.handle('player:release-local', () => releaseLocalPlayback())
   ipcMain.handle('player:pick-local', async (event): Promise<PlayerMediaItem[]> => {
     const parent = BrowserWindow.fromWebContents(event.sender)
     const result = await dialog.showOpenDialog(parent!, {

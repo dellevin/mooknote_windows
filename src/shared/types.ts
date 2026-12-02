@@ -53,16 +53,13 @@ export interface Movie {
 }
 
 // 新建/编辑表单提交的负载（时间戳由主进程补）
-export type MovieInput = Omit<
-  Movie,
-  'createdAt' | 'updatedAt' | 'isDeleted'
->
+export type MovieInput = Omit<Movie, 'createdAt' | 'updatedAt' | 'isDeleted'>
 
 export const MOVIE_STATUS_LABELS: Record<MovieStatus, string> = {
   want_to_watch: '想看',
   watching: '在看',
   watched: '已看',
-  abandoned: '弃看'
+  abandoned: '弃看',
 }
 
 export const MOVIE_CATEGORY_LABELS: Record<string, string> = {
@@ -72,7 +69,7 @@ export const MOVIE_CATEGORY_LABELS: Record<string, string> = {
   variety: '综艺',
   documentary: '纪录片',
   short: '短片',
-  other: '其他'
+  other: '其他',
 }
 
 export const MOVIE_SORT_LABELS: Record<number, string> = {
@@ -80,7 +77,7 @@ export const MOVIE_SORT_LABELS: Record<number, string> = {
   1: '最近添加',
   2: '评分最高',
   3: '观看日期',
-  4: '上映日期'
+  4: '上映日期',
 }
 
 // ========== 书籍 ==========
@@ -117,7 +114,7 @@ export const BOOK_STATUS_LABELS: Record<BookStatus, string> = {
   want_to_read: '想读',
   reading: '在读',
   read: '读过',
-  abandoned: '弃读'
+  abandoned: '弃读',
 }
 
 export const BOOK_CATEGORY_LABELS: Record<string, string> = {
@@ -125,7 +122,7 @@ export const BOOK_CATEGORY_LABELS: Record<string, string> = {
   novel: '小说',
   comic: '漫画',
   newspaper: '报纸杂志',
-  paper: '论文'
+  paper: '论文',
 }
 
 export const BOOK_SORT_LABELS: Record<number, string> = {
@@ -133,7 +130,7 @@ export const BOOK_SORT_LABELS: Record<number, string> = {
   1: '最近添加',
   2: '评分最高',
   3: '读完日期',
-  4: '出版日期'
+  4: '出版日期',
 }
 
 // ========== 游戏 ==========
@@ -170,20 +167,20 @@ export const GAME_STATUS_LABELS: Record<GameStatus, string> = {
   want_to_play: '想玩',
   playing: '在玩',
   completed: '已通关',
-  abandoned: '弃玩'
+  abandoned: '弃玩',
 }
 
 export const GAME_CATEGORY_LABELS: Record<string, string> = {
   digital: '数字版',
   cartridge: '卡带',
-  disc: '光盘'
+  disc: '光盘',
 }
 
 export const GAME_SORT_LABELS: Record<number, string> = {
   0: '最近更新',
   1: '最近添加',
   2: '评分最高',
-  3: '发售日期'
+  3: '发售日期',
 }
 
 // ========== 评价（影视/书/游戏三表同构） ==========
@@ -206,9 +203,26 @@ export interface Review {
 
 export type ReviewInput = Omit<Review, 'createdAt' | 'updatedAt' | 'isDeleted'>
 
+export type ReviewBrowseKind = 'movieReview' | 'bookReview' | 'bookExcerpt'
+
+export interface ReviewBrowseItem {
+  id: string
+  kind: ReviewBrowseKind
+  workId: string
+  workTitle: string
+  content: string
+  date: string
+  images: string[]
+  reviewType: ReviewType | null
+  reviewer: string | null
+  source: string | null
+  chapter: string | null
+  comment: string | null
+}
+
 export const REVIEW_TYPE_LABELS: Record<ReviewType, string> = {
   1: '短评',
-  2: '长评'
+  2: '长评',
 }
 
 // ========== 子图片集：海报墙 / 截图 ==========
@@ -271,6 +285,7 @@ export interface Person {
   occupation: string[]
   summary: string | null
   photoPath: string | null
+  photoPaths: string[]
   coverOffset: number
   isDeleted: boolean
   createdAt: string
@@ -369,7 +384,7 @@ export const PLAYLIST_TYPE_LABELS: Record<PlaylistType, string> = {
   movie: '影视',
   book: '书籍',
   game: '游戏',
-  all: '全部类型'
+  all: '全部类型',
 }
 
 // ========== 笔记 ==========
@@ -396,7 +411,7 @@ export const TAG_TYPE_LABELS: Record<TagType, string> = {
   movie_genre: '影视',
   book_genre: '书籍',
   game_genre: '游戏',
-  note_tag: '笔记'
+  note_tag: '笔记',
 }
 
 export interface Tag {
@@ -415,15 +430,14 @@ export type TagDeleteMode = 'detach' | 'purge' | 'merge'
 export const NOTE_SORT_LABELS: Record<number, string> = {
   0: '最近更新',
   1: '最近创建',
-  2: '标题排序'
+  2: '标题排序',
 }
 
 export const PERSON_ROLE_LABELS: Record<MediaKind, Record<string, string>> = {
   movie: { director: '导演', writer: '编剧', actor: '演员' },
   book: { author: '作者', translator: '译者' },
-  game: { developer: '开发者' }
+  game: { developer: '开发者' },
 }
-
 
 // ========== 自定义模块 ==========
 // 字段类型，名称与 Flutter CustomFieldType 枚举一致（存于 fields_json）
@@ -540,7 +554,7 @@ export const CUSTOM_FIELD_TYPE_LABELS: Record<CustomFieldType, string> = {
   duration: '时长',
   progress: '进度',
   dateRange: '日期区间',
-  multiImage: '多图'
+  multiImage: '多图',
 }
 
 // ========== 统计 / 日历 / 图库（阶段5） ==========
@@ -828,6 +842,12 @@ export interface DiscoveredEngine {
 export interface EngineScanResult {
   roots: string[]
   engines: Record<LocalOcrEngineId, DiscoveredEngine>
+}
+
+export interface PlayerLocalSource {
+  url: string
+  mode: 'direct' | 'remux' | 'transcode'
+  accelerator: string
 }
 
 export interface PlayerMediaItem {

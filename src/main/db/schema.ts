@@ -2,22 +2,79 @@
 // 全新库直接建成最新结构；已有库通过 MIGRATIONS 逐版本 ALTER TABLE 补列。
 // 列名一律 snake_case，List 字段存 JSON TEXT，bool 存 INTEGER 0/1，时间为 UTC ISO8601 字符串。
 
-export const SCHEMA_VERSION = 55
+export const SCHEMA_VERSION = 58
 
 // 逐版本增量迁移：对既有库执行 ALTER TABLE（执行前会用 PRAGMA table_info 判列，可重复安全运行）。
-export const MIGRATIONS: { version: number; table: string; column: string; ddl: string }[] = [
+export const MIGRATIONS: {
+  version: number
+  table: string
+  column: string
+  ddl: string
+}[] = [
   {
     version: 54,
     table: 'books',
     column: 'read_duration',
-    ddl: 'ALTER TABLE books ADD COLUMN read_duration INTEGER DEFAULT 0'
+    ddl: 'ALTER TABLE books ADD COLUMN read_duration INTEGER DEFAULT 0',
   },
   {
     version: 55,
     table: 'movie_episodes',
     column: 'duration',
-    ddl: 'ALTER TABLE movie_episodes ADD COLUMN duration INTEGER DEFAULT 0'
-  }
+    ddl: 'ALTER TABLE movie_episodes ADD COLUMN duration INTEGER DEFAULT 0',
+  },
+  {
+    // 标签排序/层级/隐藏/改名需要可同步的修改时间戳；存量行用 created_at 回填
+    version: 56,
+    table: 'tags',
+    column: 'updated_at',
+    ddl: `ALTER TABLE tags ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+         UPDATE tags SET updated_at = created_at WHERE updated_at = ''`,
+  },
+  {
+    // 对齐 Flutter v59：海报墙/截图支持拖动排序列（旧 Windows 库缺失）
+    version: 57,
+    table: 'movie_posters',
+    column: 'sort_order',
+    ddl: 'ALTER TABLE movie_posters ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0',
+  },
+  {
+    // 海报排序变更需要可同步的修改时间戳；存量行用 created_at 回填
+    version: 57,
+    table: 'movie_posters',
+    column: 'updated_at',
+    ddl: `ALTER TABLE movie_posters ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+         UPDATE movie_posters SET updated_at = created_at WHERE updated_at = ''`,
+  },
+  {
+    version: 57,
+    table: 'game_screenshots',
+    column: 'sort_order',
+    ddl: 'ALTER TABLE game_screenshots ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0',
+  },
+  {
+    // 截图排序变更需要可同步的修改时间戳；存量行用 created_at 回填
+    version: 57,
+    table: 'game_screenshots',
+    column: 'updated_at',
+    ddl: `ALTER TABLE game_screenshots ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+         UPDATE game_screenshots SET updated_at = created_at WHERE updated_at = ''`,
+  },
+  {
+    // 片单条目排序变更需要可同步的修改时间戳；存量行用 added_at 回填
+    version: 57,
+    table: 'playlist_items',
+    column: 'updated_at',
+    ddl: `ALTER TABLE playlist_items ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+         UPDATE playlist_items SET updated_at = added_at WHERE updated_at = ''`,
+  },
+  {
+    // photo_path 保存头像；photo_paths 保存不裁剪的人物海报列表
+    version: 58,
+    table: 'people',
+    column: 'photo_paths',
+    ddl: `ALTER TABLE people ADD COLUMN photo_paths TEXT NOT NULL DEFAULT '[]'`,
+  },
 ]
 
 export const SCHEMA_STATEMENTS: string[] = [
@@ -63,7 +120,9 @@ export const SCHEMA_STATEMENTS: string[] = [
     movie_id TEXT NOT NULL,
     poster_path TEXT NOT NULL,
     is_deleted INTEGER DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (movie_id) REFERENCES movies (id)
   )`,
   `CREATE TABLE IF NOT EXISTS movie_episodes (
@@ -242,7 +301,9 @@ export const SCHEMA_STATEMENTS: string[] = [
     game_id TEXT NOT NULL,
     screenshot_path TEXT NOT NULL,
     is_deleted INTEGER DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (game_id) REFERENCES games (id)
   )`,
   `CREATE TABLE IF NOT EXISTS game_completions (
@@ -290,6 +351,7 @@ export const SCHEMA_STATEMENTS: string[] = [
     item_id TEXT NOT NULL,
     sort_order INTEGER DEFAULT 0,
     added_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (playlist_id) REFERENCES playlists (id)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_playlist_items_playlist ON playlist_items(playlist_id)`,
@@ -305,6 +367,7 @@ export const SCHEMA_STATEMENTS: string[] = [
     occupation TEXT DEFAULT '[]',
     summary TEXT,
     photo_path TEXT,
+    photo_paths TEXT NOT NULL DEFAULT '[]',
     cover_offset REAL DEFAULT 0,
     is_deleted INTEGER DEFAULT 0,
     created_at TEXT NOT NULL,
@@ -398,6 +461,7 @@ export const SCHEMA_STATEMENTS: string[] = [
     name TEXT NOT NULL,
     type TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT '',
     is_hidden INTEGER NOT NULL DEFAULT 0,
     parent_id TEXT DEFAULT '',
     sort_order INTEGER NOT NULL DEFAULT 0,
@@ -462,5 +526,5 @@ export const SCHEMA_STATEMENTS: string[] = [
     client_id TEXT NOT NULL,
     pushed INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (entity_id, entity_type)
-  )`
+  )`,
 ]

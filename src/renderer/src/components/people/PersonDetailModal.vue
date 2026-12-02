@@ -1,14 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import {
-  NModal,
-  NButton,
-  NSpace,
-  NTag,
-  NEmpty,
-  NSpin,
-  useDialog
-} from 'naive-ui'
+import { NModal, NButton, NSpace, NTag, NEmpty, NSpin, useDialog } from 'naive-ui'
 import type { Person, PersonWork, MediaKind } from '@shared/types'
 import { PERSON_ROLE_LABELS } from '@shared/types'
 import { toImgUrl, formatDate } from '@/utils/image'
@@ -56,11 +48,10 @@ watch(
   () => [props.show, props.id],
   ([s]) => {
     if (s) void load()
-  }
+  },
 )
 
-const roleLabel = (w: PersonWork): string =>
-  PERSON_ROLE_LABELS[w.kind][w.roleType] ?? w.roleType
+const roleLabel = (w: PersonWork): string => PERSON_ROLE_LABELS[w.kind][w.roleType] ?? w.roleType
 
 const grouped = computed(() => {
   const map = new Map<string, PersonWork[]>()
@@ -85,7 +76,7 @@ function askDelete(): void {
       await window.mook.person.softDelete(p.id)
       emit('changed')
       emit('update:show', false)
-    }
+    },
   })
 }
 </script>
@@ -99,7 +90,7 @@ function askDelete(): void {
           <div class="hero">
             <div class="photo">
               <img v-if="person.photoPath" :src="toImgUrl(person.photoPath)" />
-              <div v-else class="photo-empty">无照片</div>
+              <div v-else class="photo-empty">无头像</div>
             </div>
             <div class="head-info">
               <h2 class="title">{{ person.name }}</h2>
@@ -121,6 +112,15 @@ function askDelete(): void {
             </div>
           </div>
 
+          <div v-if="person.photoPaths.length" class="poster-section">
+            <div class="section-title">人物海报（{{ person.photoPaths.length }}）</div>
+            <div class="photo-strip">
+              <div v-for="path in person.photoPaths" :key="path" class="photo-strip-item">
+                <img :src="toImgUrl(path)" />
+              </div>
+            </div>
+          </div>
+
           <div class="body">
             <div v-if="person.summary" class="summary">
               <div class="section-title">简介</div>
@@ -132,12 +132,7 @@ function askDelete(): void {
             <div v-for="[role, list] in grouped" :key="role" class="work-group">
               <div class="role-label">{{ role }}</div>
               <div class="work-list">
-                <div
-                  v-for="w in list"
-                  :key="w.linkId"
-                  class="work-item"
-                  @click="openWork(w)"
-                >
+                <div v-for="w in list" :key="w.linkId" class="work-item" @click="openWork(w)">
                   <div class="work-cover">
                     <img v-if="w.coverPath" :src="toImgUrl(w.coverPath)" />
                     <span v-else class="cover-empty">{{ w.title.slice(0, 1) }}</span>
@@ -234,6 +229,29 @@ function askDelete(): void {
   justify-content: center;
   color: #9aa0ac;
   font-size: 13px;
+}
+.poster-section {
+  padding: 14px 26px 0;
+}
+.photo-strip {
+  display: flex;
+  gap: 10px;
+  padding-top: 8px;
+  overflow-x: auto;
+}
+.photo-strip-item {
+  flex: 0 0 82px;
+  width: 82px;
+  height: 116px;
+  overflow: hidden;
+  border: 1px solid rgba(17, 17, 17, 0.14);
+  border-radius: 8px;
+  background: #e2e5ee;
+}
+.photo-strip-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .head-info {
   flex: 1;

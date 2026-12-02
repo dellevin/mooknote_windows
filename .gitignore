@@ -14,3 +14,6 @@ dist/
 /resources/mpv/*.bat
 /resources/mpv/doc/
 /resources/mpv/installer/
+
+# FFmpeg 二进制体积过大，不纳入版本管理
+/resources/ffmpeg/*.exe

@@ -2,7 +2,7 @@ import { app, BrowserWindow } from 'electron'
 import path from 'node:path'
 
 let playerWin: BrowserWindow | null = null
-// 窗口关闭清理钩子（由 ipcMpv 注册，避免 playerWindow → ipcMpv 循环依赖）
+// 窗口关闭清理钩子：用于停止本地 FFmpeg 会话并删除临时分片。
 let closedHook: (() => void) | null = null
 
 export function setPlayerWindowClosedHook(fn: (() => void) | null): void {
@@ -53,7 +53,7 @@ export function openPlayerWindow(): BrowserWindow {
   const pushMax = (): void => playerWin?.webContents.send('win:max-changed', playerWin.isMaximized())
   playerWin.on('maximize', pushMax)
   playerWin.on('unmaximize', pushMax)
-  // 开发态 F12 / Ctrl+Shift+I 打开 DevTools，便于排查 mpv 嵌入等原生问题
+  // 开发态 F12 / Ctrl+Shift+I 打开 DevTools，便于排查播放器问题
   playerWin.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return
     const isDevtoolsKey =

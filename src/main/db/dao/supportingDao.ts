@@ -5,20 +5,18 @@ import { parseStringList, encodeList, numOrNull, strOrNull } from '../util'
 import type {
   MediaImage,
   BookExcerpt,
+  ReviewBrowseItem,
   ProgressEntry,
   ProgressKind,
-  GameCompletion
+  GameCompletion,
 } from '../../../shared/types'
 import { recordTombstone } from '../../services/sync/syncTombstones'
 
 // ========== 海报墙 / 截图（结构同构，软删除） ==========
 type ImageCollectionKind = 'poster' | 'screenshot'
-const IMG_CFG: Record<
-  ImageCollectionKind,
-  { table: string; fk: string; pathCol: string }
-> = {
+const IMG_CFG: Record<ImageCollectionKind, { table: string; fk: string; pathCol: string }> = {
   poster: { table: 'movie_posters', fk: 'movie_id', pathCol: 'poster_path' },
-  screenshot: { table: 'game_screenshots', fk: 'game_id', pathCol: 'screenshot_path' }
+  screenshot: { table: 'game_screenshots', fk: 'game_id', pathCol: 'screenshot_path' },
 }
 
 class ImageCollectionDao {
@@ -30,7 +28,7 @@ class ImageCollectionDao {
     const rows = this.db()
       .prepare(
         `SELECT id, ${fk} AS parent_id, ${pathCol} AS image_path, created_at
-         FROM ${table} WHERE ${fk}=? AND is_deleted=0 ORDER BY created_at ASC`
+         FROM ${table} WHERE ${fk}=? AND is_deleted=0 ORDER BY created_at ASC`,
       )
       .all(parentId) as {
       id: string
@@ -42,7 +40,7 @@ class ImageCollectionDao {
       id: r.id,
       parentId: r.parent_id,
       imagePath: r.image_path,
-      createdAt: r.created_at
+      createdAt: r.created_at,
     }))
   }
   add(kind: ImageCollectionKind, id: string, parentId: string, imagePath: string): void {
@@ -50,7 +48,7 @@ class ImageCollectionDao {
     this.db()
       .prepare(
         `INSERT INTO ${table} (id,${fk},${pathCol},is_deleted,created_at)
-         VALUES (?,?,?,0,?)`
+         VALUES (?,?,?,0,?)`,
       )
       .run(id, parentId, imagePath, new Date().toISOString())
   }
@@ -58,8 +56,7 @@ class ImageCollectionDao {
     const { table, fk } = IMG_CFG[kind]
     const db = this.db()
     const row = db.prepare(`SELECT ${fk} AS pid FROM ${table} WHERE id=?`).get(id) as
-      | { pid: string }
-      | undefined
+      { pid: string } | undefined
     db.prepare(`DELETE FROM ${table} WHERE id=?`).run(id)
     return row?.pid ?? null
   }
@@ -84,7 +81,7 @@ class ExcerptDao {
     return (
       this.db()
         .prepare(
-          `SELECT * FROM book_excerpts WHERE book_id=? AND is_deleted=0 ORDER BY created_at DESC`
+          `SELECT * FROM book_excerpts WHERE book_id=? AND is_deleted=0 ORDER BY created_at DESC`,
         )
         .all(bookId) as ExcerptRow[]
     ).map((r) => ({
@@ -94,31 +91,53 @@ class ExcerptDao {
       content: r.content,
       comment: r.comment,
       createdAt: r.created_at,
-      updatedAt: r.updated_at
+      updatedAt: r.updated_at,
     }))
   }
+  listAll(): ReviewBrowseItem[] {
+    const rows = this.db()
+      .prepare(
+        `SELECT e.*, b.title AS work_title
+         FROM book_excerpts e JOIN books b ON b.id=e.book_id
+         WHERE e.is_deleted=0 AND b.is_deleted=0
+         ORDER BY e.created_at DESC`,
+      )
+      .all() as Array<ExcerptRow & { work_title: string }>
+    return rows.map((r) => ({
+      id: r.id,
+      kind: 'bookExcerpt',
+      workId: r.book_id,
+      workTitle: r.work_title,
+      content: r.content,
+      date: r.created_at,
+      images: [],
+      reviewType: null,
+      reviewer: null,
+      source: null,
+      chapter: r.chapter,
+      comment: r.comment,
+    }))
+  }
+
   upsert(e: BookExcerpt & { isNew: boolean }): void {
     const now = new Date().toISOString()
     if (e.isNew) {
       this.db()
         .prepare(
           `INSERT INTO book_excerpts (id,book_id,chapter,content,comment,is_deleted,created_at,updated_at)
-           VALUES (?,?,?,?,?,0,?,?)`
+           VALUES (?,?,?,?,?,0,?,?)`,
         )
         .run(e.id, e.bookId, strOrNull(e.chapter), e.content, strOrNull(e.comment), now, now)
     } else {
       this.db()
-        .prepare(
-          `UPDATE book_excerpts SET chapter=?,content=?,comment=?,updated_at=? WHERE id=?`
-        )
+        .prepare(`UPDATE book_excerpts SET chapter=?,content=?,comment=?,updated_at=? WHERE id=?`)
         .run(strOrNull(e.chapter), e.content, strOrNull(e.comment), now, e.id)
     }
   }
   remove(id: string): string | null {
     const db = this.db()
-    const row = db
-      .prepare(`SELECT book_id AS pid FROM book_excerpts WHERE id=?`)
-      .get(id) as { pid: string } | undefined
+    const row = db.prepare(`SELECT book_id AS pid FROM book_excerpts WHERE id=?`).get(id) as
+      { pid: string } | undefined
     recordTombstone('book_excerpts', id)
     db.prepare(`DELETE FROM book_excerpts WHERE id=?`).run(id)
     return row?.pid ?? null
@@ -136,22 +155,22 @@ const PROG_CFG: Record<
     fk: 'movie_id',
     noCol: 'episode_no',
     doneCol: 'watched',
-    dateCol: 'watch_date'
+    dateCol: 'watch_date',
   },
   chapter: {
     table: 'book_chapters',
     fk: 'book_id',
     noCol: 'chapter_no',
     doneCol: 'read',
-    dateCol: 'read_date'
+    dateCol: 'read_date',
   },
   level: {
     table: 'game_levels',
     fk: 'game_id',
     noCol: 'level_no',
     doneCol: 'cleared',
-    dateCol: 'clear_date'
-  }
+    dateCol: 'clear_date',
+  },
 }
 
 class ProgressDao {
@@ -175,7 +194,7 @@ class ProgressDao {
       images: parseStringList(r['images']),
       ...(kind === 'episode' ? { duration: Number(r['duration']) || 0 } : {}),
       createdAt: r['created_at'] as string,
-      updatedAt: r['updated_at'] as string
+      updatedAt: r['updated_at'] as string,
     }))
   }
 
@@ -189,7 +208,7 @@ class ProgressDao {
       this.db()
         .prepare(
           `INSERT INTO ${table} (id,${fk},${noCol},title${durCol},${doneCol},${dateCol},rating,review,images,is_deleted,created_at,updated_at)
-           VALUES (@id,@parent,@no,@title${durVal},@done,@date,@rating,@review,@images,0,@created_at,@updated_at)`
+           VALUES (@id,@parent,@no,@title${durVal},@done,@date,@rating,@review,@images,0,@created_at,@updated_at)`,
         )
         .run({
           id: e.id,
@@ -203,14 +222,14 @@ class ProgressDao {
           review: e.review,
           images: encodeList(e.images),
           created_at: now,
-          updated_at: now
+          updated_at: now,
         })
     } else {
       const durSet = kind === 'episode' ? ',duration=@duration' : ''
       this.db()
         .prepare(
           `UPDATE ${table} SET ${noCol}=@no,title=@title${durSet},${doneCol}=@done,${dateCol}=@date,
-            rating=@rating,review=@review,images=@images,updated_at=@updated_at WHERE id=@id`
+            rating=@rating,review=@review,images=@images,updated_at=@updated_at WHERE id=@id`,
         )
         .run({
           id: e.id,
@@ -222,7 +241,7 @@ class ProgressDao {
           rating: numOrNull(e.rating),
           review: e.review,
           images: encodeList(e.images),
-          updated_at: now
+          updated_at: now,
         })
     }
   }
@@ -235,19 +254,20 @@ class ProgressDao {
   toggleDone(kind: ProgressKind, id: string, done: boolean): string | null {
     const { table, fk, doneCol, dateCol } = PROG_CFG[kind]
     const db = this.db()
-    db.prepare(
-      `UPDATE ${table} SET ${doneCol}=?, ${dateCol}=?, updated_at=? WHERE id=?`
-    ).run(done ? 1 : 0, done ? new Date().toISOString() : null, new Date().toISOString(), id)
+    db.prepare(`UPDATE ${table} SET ${doneCol}=?, ${dateCol}=?, updated_at=? WHERE id=?`).run(
+      done ? 1 : 0,
+      done ? new Date().toISOString() : null,
+      new Date().toISOString(),
+      id,
+    )
     const row = db.prepare(`SELECT ${fk} AS pid FROM ${table} WHERE id=?`).get(id) as
-      | { pid: string }
-      | undefined
+      { pid: string } | undefined
     return row?.pid ?? null
   }
   parentIdOf(kind: ProgressKind, id: string): string | null {
     const { table, fk } = PROG_CFG[kind]
     const row = this.db().prepare(`SELECT ${fk} AS pid FROM ${table} WHERE id=?`).get(id) as
-      | { pid: string }
-      | undefined
+      { pid: string } | undefined
     return row?.pid ?? null
   }
   remove(kind: ProgressKind, id: string): string | null {
@@ -262,17 +282,17 @@ class ProgressDao {
     const { table, fk, noCol } = PROG_CFG[kind]
     const existing = new Set(
       (
-        this.db()
-          .prepare(`SELECT ${noCol} AS no FROM ${table} WHERE ${fk}=?`)
-          .all(parentId) as { no: number }[]
-      ).map((r) => r.no)
+        this.db().prepare(`SELECT ${noCol} AS no FROM ${table} WHERE ${fk}=?`).all(parentId) as {
+          no: number
+        }[]
+      ).map((r) => r.no),
     )
     const now = new Date().toISOString()
     const dur = kind === 'episode' ? ',duration' : ''
     const durVal = kind === 'episode' ? ',0' : ''
     const stmt = this.db().prepare(
       `INSERT INTO ${table} (id,${fk},${noCol},title${dur},is_deleted,created_at,updated_at)
-       VALUES (?,?,?,?${durVal},0,?,?)`
+       VALUES (?,?,?,?${durVal},0,?,?)`,
     )
     let created = 0
     const tx = this.db().transaction(() => {
@@ -298,7 +318,7 @@ class CompletionDao {
     return (
       this.db()
         .prepare(
-          `SELECT * FROM game_completions WHERE game_id=? AND is_deleted=0 ORDER BY completion_date DESC`
+          `SELECT * FROM game_completions WHERE game_id=? AND is_deleted=0 ORDER BY completion_date DESC`,
         )
         .all(gameId) as {
         id: string
@@ -314,7 +334,7 @@ class CompletionDao {
       completionDate: r.completion_date,
       note: r.note,
       createdAt: r.created_at,
-      updatedAt: r.updated_at
+      updatedAt: r.updated_at,
     }))
   }
   add(c: GameCompletion): void {
@@ -322,15 +342,14 @@ class CompletionDao {
     this.db()
       .prepare(
         `INSERT INTO game_completions (id,game_id,completion_date,note,is_deleted,created_at,updated_at)
-         VALUES (?,?,?,?,0,?,?)`
+         VALUES (?,?,?,?,0,?,?)`,
       )
       .run(c.id, c.gameId, c.completionDate, c.note, now, now)
   }
   remove(id: string): string | null {
     const db = this.db()
-    const row = db
-      .prepare(`SELECT game_id AS pid FROM game_completions WHERE id=?`)
-      .get(id) as { pid: string } | undefined
+    const row = db.prepare(`SELECT game_id AS pid FROM game_completions WHERE id=?`).get(id) as
+      { pid: string } | undefined
     db.prepare(`DELETE FROM game_completions WHERE id=?`).run(id)
     return row?.pid ?? null
   }

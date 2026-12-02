@@ -7,7 +7,6 @@ import {
   NDescriptions,
   NDescriptionsItem,
   NInput,
-  NModal,
   NProgress,
   NRadio,
   NRadioGroup,
@@ -35,7 +34,6 @@ import {
   moveNavItem,
   resetSidebarNav
 } from '@/utils/sidebarNav'
-import { renderMarkdown } from '@/utils/markdown'
 
 interface AppInfo {
   version: string
@@ -453,9 +451,6 @@ const movieVipValid = ref<boolean | null>(null)
 const bookVipValid = ref<boolean | null>(null)
 const movieVipMsg = ref('')
 const bookVipMsg = ref('')
-const tokenDocShow = ref(false)
-const tokenDocLoading = ref(false)
-const tokenDocHtml = ref('')
 
 async function onEnhancedEnabledToggle(v: boolean): Promise<void> {
   enhancedEnabled.value = v
@@ -534,18 +529,8 @@ async function testEnhanced(): Promise<void> {
   }
 }
 
-async function openTokenDoc(): Promise<void> {
-  tokenDocShow.value = true
-  if (tokenDocHtml.value) return
-  tokenDocLoading.value = true
-  try {
-    const md = await window.mook.search.tokenDoc()
-    tokenDocHtml.value = renderMarkdown(md)
-  } catch (e) {
-    tokenDocHtml.value = `<p style="color:#888">加载失败，请检查网络：${String(e)}</p>`
-  } finally {
-    tokenDocLoading.value = false
-  }
+function openTokenDoc(): void {
+  openExternal('https://mooknote.iletter.top/info/token_doc.html')
 }
 
 // ── 本地备份 / 恢复 ──
@@ -2205,17 +2190,6 @@ onUnmounted(() => {
       <!-- 底部占位：保证最后一个分区也能滚动到顶部（标题紧贴 tab 栏下方） -->
       <div class="panels-bottom-spacer" aria-hidden="true"></div>
     </div>
-
-    <NModal
-      v-model:show="tokenDocShow"
-      preset="card"
-      title="获取 Token"
-      :style="{ width: '440px', maxWidth: 'calc(100vw - 48px)' }"
-    >
-      <div v-if="tokenDocLoading" class="token-doc-loading">加载中…</div>
-      <!-- 内容来自官方 Markdown 文档，已经 renderMarkdown（DOMPurify）消毒 -->
-      <div v-else class="token-doc markdown-body" v-html="tokenDocHtml"></div>
-    </NModal>
   </div>
 </template>
 
@@ -2923,74 +2897,6 @@ onUnmounted(() => {
   align-items: center;
 }
 /* ── 数据库查看器已迁移至独立页面 /db ── */
-.token-doc-loading {
-  padding: 40px 0;
-  text-align: center;
-  font-size: 13px;
-  color: #9aa0aa;
-}
-.token-doc {
-  max-height: 72vh;
-  overflow-y: auto;
-  padding-right: 6px;
-  font-size: 13.5px;
-  line-height: 1.8;
-  color: #2f3540;
-}
-/* 文档内图片：竖屏单列自适应 */
-.token-doc :deep(img) {
-  display: block;
-  max-width: 100%;
-  height: auto;
-  margin: 10px auto;
-  border-radius: 8px;
-  border: 1px solid #eef0f4;
-}
-.token-doc :deep(h1) {
-  font-size: 19px;
-  font-weight: 600;
-  margin: 8px 0 14px;
-}
-.token-doc :deep(h2) {
-  font-size: 16px;
-  font-weight: 600;
-  margin: 18px 0 10px;
-}
-.token-doc :deep(h3) {
-  font-size: 14.5px;
-  font-weight: 600;
-  margin: 16px 0 8px;
-}
-.token-doc :deep(p) {
-  margin-bottom: 8px;
-}
-.token-doc :deep(ul) {
-  padding-left: 20px;
-  margin-bottom: 8px;
-}
-.token-doc :deep(li) {
-  margin-bottom: 4px;
-}
-.token-doc :deep(a) {
-  color: var(--accent-ink);
-}
-.token-doc :deep(code) {
-  background: #f2f3f5;
-  border-radius: 4px;
-  padding: 1px 5px;
-  font-size: 12.5px;
-}
-.token-doc :deep(pre) {
-  background: #f2f3f5;
-  border-radius: 6px;
-  padding: 10px 12px;
-  overflow-x: auto;
-}
-.token-doc :deep(blockquote) {
-  border-left: 3px solid #d9dde3;
-  padding-left: 12px;
-  color: #7a808a;
-}
 
 .lan-section-title {
   display: flex;

@@ -249,15 +249,17 @@ class PlaylistDao {
           `SELECT COALESCE(MAX(sort_order), -1) AS m FROM playlist_items WHERE playlist_id=?`
         )
         .get(playlistId) as { m: number }
+      const now = new Date().toISOString()
       db.prepare(
-        `INSERT INTO playlist_items (id,playlist_id,item_id,sort_order,added_at)
-         VALUES (?,?,?,?,?)`
+        `INSERT INTO playlist_items (id,playlist_id,item_id,sort_order,added_at,updated_at)
+         VALUES (?,?,?,?,?,?)`
       ).run(
         randomUUID(),
         playlistId,
         itemId,
         maxRow.m + 1,
-        new Date().toISOString()
+        now,
+        now
       )
       this.refreshItemCount(db, playlistId)
     })()

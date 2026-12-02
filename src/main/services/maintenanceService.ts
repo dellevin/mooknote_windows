@@ -13,7 +13,7 @@ const SOFT_GROUP_PARENTS: Record<string, { col: string; parent: string }> = {
   movie_posters: { col: 'movie_id', parent: 'movies' },
   book_chapters: { col: 'book_id', parent: 'books' },
   game_levels: { col: 'game_id', parent: 'games' },
-  game_screenshots: { col: 'game_id', parent: 'games' }
+  game_screenshots: { col: 'game_id', parent: 'games' },
 }
 
 // 有外键子表的父实体：物理清除软删父行时，必须与各 DAO 的 permanentDelete
@@ -31,9 +31,9 @@ const PURGE_CASCADES: Array<{
       ['movie_posters', 'movie_id'],
       ['movie_episodes', 'movie_id'],
       ['movie_people', 'movie_id'],
-      ['movie_characters', 'movie_id']
+      ['movie_characters', 'movie_id'],
     ],
-    playlistMedia: true
+    playlistMedia: true,
   },
   {
     parent: 'books',
@@ -42,9 +42,9 @@ const PURGE_CASCADES: Array<{
       ['book_excerpts', 'book_id'],
       ['book_chapters', 'book_id'],
       ['book_people', 'book_id'],
-      ['book_characters', 'book_id']
+      ['book_characters', 'book_id'],
     ],
-    playlistMedia: true
+    playlistMedia: true,
   },
   {
     parent: 'games',
@@ -54,22 +54,22 @@ const PURGE_CASCADES: Array<{
       ['game_completions', 'game_id'],
       ['game_levels', 'game_id'],
       ['game_people', 'game_id'],
-      ['game_characters', 'game_id']
+      ['game_characters', 'game_id'],
     ],
-    playlistMedia: true
+    playlistMedia: true,
   },
   {
     parent: 'people',
     children: [
       ['movie_people', 'person_id'],
       ['book_people', 'person_id'],
-      ['game_people', 'person_id']
-    ]
+      ['game_people', 'person_id'],
+    ],
   },
   {
     parent: 'playlists',
-    children: [['playlist_items', 'playlist_id']]
-  }
+    children: [['playlist_items', 'playlist_id']],
+  },
 ]
 
 // 物理清除需落墓碑的行级同步实体（与各 DAO permanentDelete 口径一致），
@@ -88,7 +88,7 @@ const TOMBSTONE_TABLES = new Set([
   'movie_characters',
   'book_characters',
   'game_characters',
-  'custom_module_items'
+  'custom_module_items',
 ])
 
 // 含单张图片路径字段的结构：[表名, 列名][]
@@ -103,7 +103,7 @@ const SINGLE_IMAGE_COLS: Array<[string, string]> = [
   ['book_characters', 'image_path'],
   ['game_characters', 'image_path'],
   ['custom_module_items', 'cover_path'],
-  ['image_assets', 'path']
+  ['image_assets', 'path'],
 ]
 
 // 含图片路径 JSON 数组字段的结构
@@ -114,7 +114,8 @@ const JSON_IMAGE_COLS: Array<[string, string]> = [
   ['game_reviews', 'images'],
   ['movie_episodes', 'images'],
   ['book_chapters', 'images'],
-  ['game_levels', 'images']
+  ['game_levels', 'images'],
+  ['people', 'photo_paths'],
 ]
 
 /** 把数据库中存储的图片路径解析为真实磁盘绝对路径；无法落到 images 目录则返回 null */
@@ -169,9 +170,9 @@ function tableExists(table: string): boolean {
 
 /** 兼容安卓导入库：表存在但列可能缺失 */
 function columnExists(table: string, col: string): boolean {
-  const cols = getDb()
-    .prepare(`PRAGMA table_info(${table})`)
-    .all() as { name: string }[]
+  const cols = getDb().prepare(`PRAGMA table_info(${table})`).all() as {
+    name: string
+  }[]
   return cols.some((c) => c.name === col)
 }
 
@@ -183,7 +184,9 @@ function collectRefs(): RefTarget[] {
   for (const [table, col] of SINGLE_IMAGE_COLS) {
     if (!tableExists(table) || !columnExists(table, col)) continue
     const rows = db
-      .prepare(`SELECT rowid AS rid, ${col} AS p FROM ${table} WHERE ${col} IS NOT NULL AND ${col} != ''`)
+      .prepare(
+        `SELECT rowid AS rid, ${col} AS p FROM ${table} WHERE ${col} IS NOT NULL AND ${col} != ''`,
+      )
       .all() as { rid: number; p: string }[]
     for (const r of rows) refs.push({ kind: 'single', table, col, rowid: r.rid, value: r.p })
   }
@@ -191,7 +194,9 @@ function collectRefs(): RefTarget[] {
   for (const [table, col] of JSON_IMAGE_COLS) {
     if (!tableExists(table) || !columnExists(table, col)) continue
     const rows = db
-      .prepare(`SELECT rowid AS rid, ${col} AS p FROM ${table} WHERE ${col} IS NOT NULL AND ${col} != ''`)
+      .prepare(
+        `SELECT rowid AS rid, ${col} AS p FROM ${table} WHERE ${col} IS NOT NULL AND ${col} != ''`,
+      )
       .all() as { rid: number; p: string }[]
     for (const r of rows) {
       for (const v of parseStringList(r.p)) {
@@ -205,7 +210,7 @@ function collectRefs(): RefTarget[] {
     const rows = db
       .prepare(
         `SELECT rowid AS rid, data_json FROM custom_module_items
-         WHERE data_json IS NOT NULL AND data_json != ''`
+         WHERE data_json IS NOT NULL AND data_json != ''`,
       )
       .all() as { rid: number; data_json: string }[]
     for (const r of rows) {
@@ -217,11 +222,23 @@ function collectRefs(): RefTarget[] {
       }
       for (const v of Object.values(obj)) {
         if (typeof v === 'string' && v.replaceAll('\\', '/').includes('/images/')) {
-          refs.push({ kind: 'json', table: 'custom_module_items', col: 'data_json', rowid: r.rid, value: v })
+          refs.push({
+            kind: 'json',
+            table: 'custom_module_items',
+            col: 'data_json',
+            rowid: r.rid,
+            value: v,
+          })
         } else if (Array.isArray(v)) {
           for (const e of v) {
             if (typeof e === 'string' && e.replaceAll('\\', '/').includes('/images/')) {
-              refs.push({ kind: 'json', table: 'custom_module_items', col: 'data_json', rowid: r.rid, value: e })
+              refs.push({
+                kind: 'json',
+                table: 'custom_module_items',
+                col: 'data_json',
+                rowid: r.rid,
+                value: e,
+              })
             }
           }
         }
@@ -240,7 +257,11 @@ function collectRefs(): RefTarget[] {
  * 并删除数据库已不引用的孤立图片文件（对齐手机 CacheCleaner），
  * 顺带清掉 image_assets 中对应的孤儿改名记录。
  */
-export function clearCacheData(): { bytes: number; orphanImages: number; emptyDirs: number } {
+export function clearCacheData(): {
+  bytes: number
+  orphanImages: number
+  emptyDirs: number
+} {
   let bytes = 0
 
   // 孤立图片：磁盘有、但数据库/prefs 已不引用（删除笔记/影评等后的残留）
@@ -258,7 +279,7 @@ export function clearCacheData(): { bytes: number; orphanImages: number; emptyDi
     'DawnGraphiteCache',
     'DawnWebGPUCache',
     'ShaderCache',
-    'DawnCache'
+    'DawnCache',
   ]
   for (const name of cacheDirs) {
     bytes += rmDirSize(path.join(getDataRoot(), name))
@@ -355,7 +376,10 @@ function collectReferenced(): { abs: Set<string>; logical: Set<string> } {
 }
 
 /** 删除 images/ 下数据库已不引用的孤立图片文件（不删 avatar*），返回文件数与字节数 */
-function cleanOrphanImageFiles(referencedAbs: Set<string>): { count: number; bytes: number } {
+function cleanOrphanImageFiles(referencedAbs: Set<string>): {
+  count: number
+  bytes: number
+} {
   let count = 0
   let bytes = 0
   const walk = (dir: string): void => {
@@ -451,7 +475,9 @@ export function purgeSoftDeleted(): { rows: number; tables: number } {
       if (!columnExists(table, 'is_deleted')) continue
       if (TOMBSTONE_TABLES.has(table)) {
         const ids = (
-          db.prepare(`SELECT id FROM ${table} WHERE is_deleted = 1`).all() as { id: string }[]
+          db.prepare(`SELECT id FROM ${table} WHERE is_deleted = 1`).all() as {
+            id: string
+          }[]
         ).map((r) => r.id)
         for (const id of ids) recordTombstone(table, id)
       }
@@ -464,7 +490,7 @@ export function purgeSoftDeleted(): { rows: number; tables: number } {
             .prepare(
               `SELECT DISTINCT g.${groupSpec.col} AS pid FROM ${table} g
                JOIN ${groupSpec.parent} p ON p.id = g.${groupSpec.col}
-               WHERE g.is_deleted = 1 AND p.is_deleted = 0`
+               WHERE g.is_deleted = 1 AND p.is_deleted = 0`,
             )
             .all() as { pid: string }[]
         ).map((r) => r.pid)

@@ -23,28 +23,11 @@ const dialog = useDialog()
 const message = useMessage()
 const standalone = computed(() => route.meta.bare === true)
 const video = ref<HTMLVideoElement | null>(null)
-const mpvSlot = ref<HTMLElement | null>(null)
-// 本地视频一律走 mpv 内核（全格式/硬解）；mpvAvailable 仅用于缺失时给出明确报错
-const mpvAvailable = ref(false)
-const mpvBusy = ref(false)
-const mpvPaused = ref(false)
-const mpvVolume01 = ref(1)
-let slotResizeObserver: ResizeObserver | null = null
-let mpvStatusOff: (() => void) | null = null
-let mpvEndedOff: (() => void) | null = null
-let mpvErrorOff: (() => void) | null = null
-// 本地视频一律由 mpv 接管；在线流仍走 web 内核（HLS）
-const mpvActive = computed(() => activeItem.value?.kind === 'local')
 // 居中 OSD 提示（音量/seek/倍速等操作反馈）
 const osdText = ref('')
 const osdVisible = ref(false)
 let osdTimer: ReturnType<typeof setTimeout> | null = null
 function showOsd(text: string, duration = 1200): void {
-  // mpv 模式下 DOM toast 会被原生视频窗口盖住，改由 mpv 在画面内渲染 OSD
-  if (mpvActive.value) {
-    void window.mook.mpv.osd(text, duration)
-    return
-  }
   osdText.value = text
   osdVisible.value = true
   if (osdTimer) clearTimeout(osdTimer)
@@ -173,9 +156,7 @@ let hls: Hls | null = null
 const title = computed(() => activeItem.value?.title || detail.value?.title || '播放器')
 const episodes = computed(() => detail.value?.sources[sourceIndex.value]?.episodes ?? [])
 const progress = computed(() => duration.value > 0 ? currentTime.value / duration.value * 100 : 0)
-const showOnlineBuffering = computed(
-  () => buffering.value && activeItem.value?.kind === 'online' && !error.value
-)
+const showBuffering = computed(() => buffering.value && !!activeItem.value && !error.value)
 const bodyClass = computed(() => {
   if (panel.value === 'online') return detail.value ? 'mode-online-detail' : 'mode-online-search'
   return showQueue.value ? '' : 'compact'
@@ -206,14 +187,30 @@ function formatTime(value: number): string {
 
 async function loadUrl(url: string, item?: PlayerMediaItem): Promise<void> {
   await nextTick()
-  // 本地文件强制 mpv 内核；在线流走下方 web 内核（HLS）
+  let sourceUrl = url
   if (item?.kind === 'local') {
-    if (!mpvAvailable.value) {
-      error.value = '本地视频需要 mpv 内核：请将 mpv.exe 放入 resources/mpv/ 后重试'
+    activeItem.value = item
+    buffering.value = true
+    error.value = ''
+    try {
+      const prepared = await window.mook.player.prepareLocal(item.id)
+      sourceUrl = prepared.url
+      item.url = prepared.url
+      showOsd(
+        prepared.mode === 'direct'
+          ? 'GPU 原生播放'
+          : prepared.mode === 'remux'
+            ? '无损转封装'
+            : `转码：${prepared.accelerator}`,
+        1600
+      )
+    } catch (cause) {
+      buffering.value = false
+      error.value = `本地视频准备失败：${String(cause)}`
       return
     }
-    await startMpv(item)
-    return
+  } else {
+    await window.mook.player.releaseLocal()
   }
   const el = video.value
   if (!el) return
@@ -224,9 +221,9 @@ async function loadUrl(url: string, item?: PlayerMediaItem): Promise<void> {
   el.removeAttribute('src')
   el.load()
   if (item) activeItem.value = item
-  buffering.value = activeItem.value?.kind === 'online'
+  buffering.value = !!activeItem.value
   bufferedPercent.value = 0
-  if (/\.m3u8(?:$|\?)/i.test(url) || url.includes('/remote?url=')) {
+  if (/\.m3u8(?:$|\?)/i.test(sourceUrl) || sourceUrl.includes('/remote?url=')) {
     if (Hls.isSupported()) {
       hls = new Hls({ enableWorker: true, lowLatencyMode: false })
       hls.on(Hls.Events.ERROR, (_event, data) => {
@@ -235,16 +232,16 @@ async function loadUrl(url: string, item?: PlayerMediaItem): Promise<void> {
           error.value = '视频流加载失败，请尝试其他线路或剧集'
         }
       })
-      hls.loadSource(url)
+      hls.loadSource(sourceUrl)
       hls.attachMedia(el)
     } else if (el.canPlayType('application/vnd.apple.mpegurl')) {
-      el.src = url
+      el.src = sourceUrl
     } else {
       error.value = '当前环境无法播放此 M3U8 视频流'
       return
     }
   } else {
-    el.src = url
+    el.src = sourceUrl
   }
   try {
     await el.play()
@@ -255,148 +252,10 @@ async function loadUrl(url: string, item?: PlayerMediaItem): Promise<void> {
   el.muted = muted.value
 }
 
-// ============ mpv 原生内核（本地文件） ============
-function slotRect(): { x: number; y: number; width: number; height: number } | null {
-  const slot = mpvSlot.value
-  if (!slot) return null
-  const r = slot.getBoundingClientRect()
-  return { x: r.left, y: r.top, width: r.width, height: r.height }
-}
-
-function reportSlot(): void {
-  if (!mpvActive.value) return
-  // 浏览器全屏时宿主已铺满显示器，避免 align 把它拉回占位尺寸
-  if (isFullscreen.value) return
-  const rect = slotRect()
-  if (rect && rect.width > 0 && rect.height > 0) {
-    // 窗口模式原生控制窗挂载期间，relocate 同时联动控制窗定位与宿主让高；
-    // 未挂载时主进程侧 no-op
-    void window.mook.mpv.controlRelocate(rect)
-  }
-}
-
-async function startMpv(item: PlayerMediaItem): Promise<void> {
-  if (mpvBusy.value) return
-  mpvBusy.value = true
-  error.value = ''
-  try {
-    activeItem.value = item
-    buffering.value = false
-    bufferedPercent.value = 0
-    await nextTick()
-    const rect = slotRect()
-    if (!rect) throw new Error('播放区域未就绪')
-    // item.id 即本地文件绝对路径（见主进程 toMediaItem）
-    await window.mook.mpv.start(item.id, rect)
-    // 窗口模式挂载原生控制窗：贴播放区底部，宿主让出控制条高度
-    await window.mook.mpv.controlAttach(rect)
-    // 同步当前播放偏好
-    await Promise.all([
-      window.mook.mpv.setSpeed(playbackRate.value),
-      window.mook.mpv.setMute(muted.value)
-    ])
-    playing.value = true
-    mpvPaused.value = false
-    bindMpvEvents()
-    observeSlot()
-    // 延迟探测视频流：vid 为 0/null 说明解码/加载失败，能区分无画面的根因
-    setTimeout(() => {
-      void window.mook.mpv.getProp('vid').then((vid) => {
-        if (!vid) {
-          error.value = 'mpv 未识别到视频流（可能是编码不支持或文件损坏），请查看控制台 [mpv] 日志'
-        }
-      })
-    }, 1500)
-    // 文件加载后重新对齐一次宿主，避免首帧尺寸未就绪导致的偏移
-    setTimeout(reportSlot, 300)
-  } catch (e) {
-    // 带上 mpv 自身诊断，便于定位无画面/解码失败
-    let log = ''
-    try {
-      log = await window.mook.mpv.recentLog()
-    } catch {
-      /* 进程已退出时忽略 */
-    }
-    // 本地视频强制 mpv，不回退内置内核（Chromium 不支持 HEVC/rmvb 等，回退只会再报 NotSupportedError）
-    error.value = `mpv 播放失败：${String(e)}${log ? `\n${log}` : ''}`
-    console.error('[mpv] start failed', e, log)
-    await window.mook.mpv.quit().catch(() => undefined)
-  } finally {
-    mpvBusy.value = false
-  }
-}
-
-async function stopMpv(): Promise<void> {
-  unobserveSlot()
-  try {
-    await window.mook.mpv.quit()
-  } catch {
-    /* 进程可能已退出 */
-  }
-  mpvPaused.value = false
-  currentTime.value = 0
-  duration.value = 0
-}
-
-function bindMpvEvents(): void {
-  if (!mpvStatusOff) {
-    mpvStatusOff = window.mook.mpv.onStatus((status) => {
-      const s = status as {
-        position: number
-        duration: number
-        paused: boolean
-        volume: number
-      }
-      currentTime.value = s.position || 0
-      if (s.duration) duration.value = s.duration
-      mpvPaused.value = s.paused
-      playing.value = !s.paused
-      mpvVolume01.value = s.volume / 100
-    })
-  }
-  if (!mpvEndedOff) {
-    mpvEndedOff = window.mook.mpv.onEnded(() => {
-      playNext()
-    })
-  }
-  if (!mpvErrorOff) {
-    mpvErrorOff = window.mook.mpv.onError((msg) => {
-      error.value = `mpv：${msg}`
-    })
-  }
-}
-
-function unbindMpvEvents(): void {
-  mpvStatusOff?.()
-  mpvEndedOff?.()
-  mpvErrorOff?.()
-  mpvStatusOff = null
-  mpvEndedOff = null
-  mpvErrorOff = null
-}
-
-function observeSlot(): void {
-  unobserveSlot()
-  if (!mpvSlot.value) return
-  slotResizeObserver = new ResizeObserver(() => reportSlot())
-  slotResizeObserver.observe(mpvSlot.value)
-  window.addEventListener('resize', reportSlot)
-}
-
-function unobserveSlot(): void {
-  slotResizeObserver?.disconnect()
-  slotResizeObserver = null
-  window.removeEventListener('resize', reportSlot)
-}
-
 // ---- 倍速 ----
 function setPlaybackRate(rate: number): void {
   playbackRate.value = rate
-  if (mpvActive.value) {
-    void window.mook.mpv.setSpeed(rate)
-  } else if (video.value) {
-    video.value.playbackRate = rate
-  }
+  if (video.value) video.value.playbackRate = rate
   showOsd(`${rate}x`, 900)
   closeContextMenu()
 }
@@ -404,11 +263,7 @@ function setPlaybackRate(rate: number): void {
 // ---- 静音 ----
 function toggleMute(): void {
   muted.value = !muted.value
-  if (mpvActive.value) {
-    void window.mook.mpv.setMute(muted.value)
-  } else if (video.value) {
-    video.value.muted = muted.value
-  }
+  if (video.value) video.value.muted = muted.value
   showOsd(muted.value ? '静音' : '取消静音')
   closeContextMenu()
 }
@@ -422,7 +277,7 @@ function cycleLoopMode(): void {
   closeContextMenu()
 }
 
-// ---- 截图（双内核） ----
+// ---- 视频截图 ----
 async function captureScreenshot(): Promise<void> {
   if (!activeItem.value) return
   closeContextMenu()
@@ -432,12 +287,7 @@ async function captureScreenshot(): Promise<void> {
     .slice(0, 19)
   const baseName = `${activeItem.value.title || 'video'}-${stamp}`
   try {
-    if (mpvActive.value) {
-      const filePath = await window.mook.playerUtil.pickScreenshotPath(baseName)
-      if (!filePath) return
-      await window.mook.mpv.screenshot(filePath)
-      message.success('截图已保存')
-    } else if (video.value && video.value.videoWidth > 0) {
+    if (video.value && video.value.videoWidth > 0) {
       const canvas = document.createElement('canvas')
       canvas.width = video.value.videoWidth
       canvas.height = video.value.videoHeight
@@ -464,12 +314,6 @@ async function copyCurrentPath(): Promise<void> {
     await window.mook.playerUtil.copyText(activeItem.value.id)
     message.success('已复制文件路径')
   }
-}
-
-async function openMpvConfig(): Promise<void> {
-  closeContextMenu()
-  const ok = await window.mook.playerUtil.openMpvConfig()
-  if (!ok) message.warning('未检测到 mpv 运行时')
 }
 
 async function createThumbnail(item: PlayerMediaItem): Promise<void> {
@@ -583,29 +427,15 @@ function pickFolder(): void {
   void addLocalItems(() => window.mook.player.pickFolder(), true)
 }
 
-// mpv 原生窗置顶且会盖住 DOM 弹窗：对话框进出期间隐藏视频宿主与原生控制窗，关闭后恢复
-function withMpvOverlay<T extends Record<string, unknown>>(options: T): T {
-  if (!mpvActive.value) return options
-  const prevEnter = options['onAfterEnter'] as (() => void) | undefined
-  const prevLeave = options['onAfterLeave'] as (() => void) | undefined
-  return {
-    ...options,
-    onAfterEnter: (): void => {
-      prevEnter?.()
-      void window.mook.mpv.overlayBegin()
-    },
-    onAfterLeave: (): void => {
-      prevLeave?.()
-      void window.mook.mpv.overlayEnd()
-    }
-  }
+function withPlayerOverlay<T extends Record<string, unknown>>(options: T): T {
+  return options
 }
 
 // 清空本地播放列表并停止播放（仅移除列表，不删除磁盘文件）
 function clearList(): void {
   if (!localItems.value.length) return
   dialog.warning(
-    withMpvOverlay({
+    withPlayerOverlay({
       title: '清空播放列表',
       content: `确定清空当前 ${localItems.value.length} 个视频并停止播放吗？不会删除本地文件。`,
       positiveText: '清空',
@@ -726,7 +556,7 @@ async function openHistoryVod(vodId: string): Promise<void> {
 
 function removeHistoryVod(item: PlayerVodHistory): void {
   dialog.warning(
-    withMpvOverlay({
+    withPlayerOverlay({
       title: '删除观看记录',
       content: `确定删除《${item.title}》的全部观看记录吗？`,
       positiveText: '删除',
@@ -746,7 +576,7 @@ function removeHistoryVod(item: PlayerVodHistory): void {
 function clearAllHistory(): void {
   if (!vodHistory.value.length) return
   dialog.warning(
-    withMpvOverlay({
+    withPlayerOverlay({
       title: '清空观看历史',
       content: `确定清空全部 ${vodHistory.value.length} 部影视的观看记录吗？此操作不可恢复。`,
       positiveText: '清空',
@@ -847,7 +677,7 @@ async function addToLibrary(): Promise<void> {
     }
     // 重名：让用户选择覆盖哪条，或仍然新增
     const d = dialog.create(
-      withMpvOverlay({
+      withPlayerOverlay({
         title: '发现同名影片',
         content: `片库中已有 ${result.duplicates.length} 部名为「${input.title}」的影片。覆盖会用在线资料更新所选影片并保留其观看状态，也可以新增为独立条目。`,
         showIcon: false,
@@ -1181,7 +1011,7 @@ function playResume(): void {
 
 // 视频元素级复位：停流、卸载源、清播放状态（本地/在线共用的 <video>）
 function resetVideoElement(): void {
-  if (mpvActive.value) void stopMpv()
+  void window.mook.player.releaseLocal()
   hls?.destroy()
   hls = null
   const el = video.value
@@ -1218,7 +1048,7 @@ function switchPanel(next: 'library' | 'online'): void {
   if (next === 'library') {
     stopOnlinePlayback()
   } else if (activeItem.value?.kind === 'local') {
-    // 切到在线影视前停掉本地 mpv：独立原生宿主窗口不会随 panel 切换自动消失，必须显式关闭
+    // 切到在线影视前停止本地转封装/转码会话
     resetVideoElement()
   }
   panel.value = next
@@ -1296,7 +1126,7 @@ function updateBufferedProgress(): void {
   bufferedPercent.value = Math.min(100, Math.max(0, end / el.duration * 100))
 }
 function startBuffering(): void {
-  if (activeItem.value?.kind === 'online') buffering.value = true
+  if (activeItem.value) buffering.value = true
 }
 function finishBuffering(): void {
   buffering.value = false
@@ -1308,10 +1138,6 @@ function handleVideoError(): void {
 }
 
 function togglePlay(): void {
-  if (mpvActive.value) {
-    void window.mook.mpv.toggle()
-    return
-  }
   const el = video.value
   if (!el) return
   if (el.paused) {
@@ -1385,20 +1211,14 @@ function onPlayerKeydown(event: KeyboardEvent): void {
     togglePlay()
   } else if (event.code === 'ArrowLeft') {
     event.preventDefault()
-    if (mpvActive.value) {
-      void window.mook.mpv.seek(-5, 'relative')
-      currentTime.value = Math.max(0, currentTime.value - 5)
-    } else if (video.value) {
+    if (video.value) {
       video.value.currentTime = Math.max(0, video.value.currentTime - 5)
       currentTime.value = video.value.currentTime
     }
     showOsd(formatTime(currentTime.value))
   } else if (event.code === 'ArrowRight') {
     event.preventDefault()
-    if (mpvActive.value) {
-      void window.mook.mpv.seek(5, 'relative')
-      currentTime.value = Math.min(duration.value || 0, currentTime.value + 5)
-    } else if (video.value) {
+    if (video.value) {
       video.value.currentTime = Math.min(video.value.duration || 0, video.value.currentTime + 5)
       currentTime.value = video.value.currentTime
     }
@@ -1409,22 +1229,15 @@ function seek(event: Event): void {
   if (!activeItem.value) return
   const ratio = Number((event.target as HTMLInputElement).value) / 100
   const target = duration.value * ratio
-  if (mpvActive.value) {
-    // mpv 侧 seek() 内部自动驱动缓冲动画与收敛，无需渲染层参与
-    void window.mook.mpv.seek(target, 'absolute')
-    currentTime.value = target
-  } else {
-    const el = video.value
-    if (!el) return
-    el.currentTime = target
-  }
+  const el = video.value
+  if (!el) return
+  el.currentTime = target
   showOsd(formatTime(target))
 }
 function setVolume(event: Event): void {
   const value = Number((event.target as HTMLInputElement).value)
   volume.value = value
-  if (mpvActive.value) void window.mook.mpv.setVolume(value)
-  else if (video.value) video.value.volume = value
+  if (video.value) video.value.volume = value
   if (value === 0) showOsd('静音')
   else showOsd(`音量 ${Math.round(value * 100)}%`)
 }
@@ -1434,14 +1247,7 @@ const stageWrap = ref<HTMLElement | null>(null)
 const isFullscreen = ref(false)
 const controlsHidden = ref(false)
 let hideControlsTimer: ReturnType<typeof setTimeout> | null = null
-// 全屏原生控制窗回传事件的解绑句柄
-let controlMouseMoveOff: (() => void) | null = null
-let controlExitFsOff: (() => void) | null = null
-let controlPrevOff: (() => void) | null = null
-let controlNextOff: (() => void) | null = null
-// mpv（本地播放）的控制条由原生控制窗承载：窗口模式贴播放区底部，全屏时贴整窗底部，
-// DOM 控制条会被原生视频窗口盖住，故 mpv 激活时始终隐藏
-const showDomControls = computed(() => !mpvActive.value)
+
 
 function fullscreen(): void {
   if (!stageWrap.value) return
@@ -1461,21 +1267,8 @@ function onFullscreenChange(): void {
   } else {
     scheduleHideControls()
   }
-  // 全屏 mpv：挂载/卸载原生控制窗；视频宿主让位由主进程按控制窗高度联动
-  if (mpvActive.value) {
-    void nextTick().then(() => {
-      const rect = slotRect()
-      if (!rect) return
-      if (isFullscreen.value) void window.mook.mpv.controlEnter(rect)
-      else void window.mook.mpv.controlExit(rect)
-    })
-  }
-}
 
-// 全屏 mpv：控制条自动隐藏/唤回同步给原生控制窗（非全屏或 web 内核时控制窗不存在，跳过）
-watch(controlsHidden, (hidden) => {
-  if (mpvActive.value && isFullscreen.value) void window.mook.mpv.controlVisibility(hidden)
-})
+}
 
 // 全屏播放中鼠标静止 2.5s 自动隐藏控件，移动/点击唤回
 function scheduleHideControls(): void {
@@ -1518,37 +1311,16 @@ onMounted(() => {
     .then((ready) => {
       onlineReady.value = ready
     })
-  void window.mook.mpv
-    .available()
-    .then((r) => {
-      mpvAvailable.value = r.available
-      if (!r.available && r.hint) console.warn('[mpv]', r.hint)
-    })
-    .catch(() => {
-      mpvAvailable.value = false
-    })
-  // 订阅 mpv 诊断日志，无画面/解码失败时可在 DevTools 控制台排查
-  window.mook.mpv.onLog((line) => console.warn('[mpv]', line))
-  // 全屏原生控制窗回传：鼠标活动保持唤回、退出全屏、上一项/下一项
-  controlMouseMoveOff = window.mook.mpv.onControlMouseMove(() => onStageMouseMove())
-  controlExitFsOff = window.mook.mpv.onControlExitFullscreen(() => fullscreen())
-  controlPrevOff = window.mook.mpv.onControlPrev(() => playPrevious())
-  controlNextOff = window.mook.mpv.onControlNext(() => playNext())
+
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onPlayerKeydown)
   document.removeEventListener('fullscreenchange', onFullscreenChange)
-  controlMouseMoveOff?.()
-  controlExitFsOff?.()
-  controlPrevOff?.()
-  controlNextOff?.()
   if (hideControlsTimer) clearTimeout(hideControlsTimer)
   if (osdTimer) clearTimeout(osdTimer)
   closeContextMenu()
-  unobserveSlot()
-  unbindMpvEvents()
-  void stopMpv()
   saveProgress(false)
+  void window.mook.player.releaseLocal()
   hls?.destroy()
   const el = video.value
   if (el) {
@@ -1581,16 +1353,7 @@ onBeforeUnmount(() => {
           <button :class="{ active: panel === 'library' }" @click="switchPanel('library')">本地播放</button>
           <button v-if="onlineReady" :class="{ active: panel === 'online' }" @click="switchPanel('online')">在线影视</button>
         </div>
-        <div v-if="panel === 'library'" class="toolbar-actions">
-          <button class="plain-btn" :disabled="importing" @click="pickFolder">
-            <svg viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v10H3z" /></svg>
-            选择文件夹
-          </button>
-          <button class="primary-btn" :disabled="importing" @click="pickLocal">
-            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
-            {{ importing ? '正在读取…' : '选择视频' }}
-          </button>
-        </div>
+        <div aria-hidden="true"></div>
       </header>
 
       <div ref="bodyEl" class="player-body" :class="bodyClass" @scroll="onBodyScroll">
@@ -1604,7 +1367,6 @@ onBeforeUnmount(() => {
         >
           <div class="stage">
             <video
-              v-show="!mpvActive"
               ref="video"
               playsinline
               @click="togglePlay"
@@ -1622,19 +1384,7 @@ onBeforeUnmount(() => {
               @durationchange="duration = video?.duration || 0; updateBufferedProgress()"
               @error="handleVideoError"
             ></video>
-            <!-- mpv 宿主占位：原生子窗口按此区域对齐，本身不渲染内容；
-                 宿主窗口鼠标穿透，点击/双击事件落到此 div -->
-            <div
-              v-if="mpvActive"
-              ref="mpvSlot"
-              class="mpv-slot"
-              @click="togglePlay"
-              @dblclick="fullscreen"
-            ></div>
-            <div v-if="mpvActive" class="mpv-badge">
-              <span>mpv</span>
-            </div>
-            <div v-if="showOnlineBuffering" class="buffering-indicator" aria-live="polite">
+            <div v-if="showBuffering" class="buffering-indicator" aria-live="polite">
               <span class="buffering-spinner"></span>
               <span>正在缓冲{{ bufferedPercent > 0 ? ` ${Math.round(bufferedPercent)}%` : '…' }}</span>
             </div>
@@ -1651,7 +1401,7 @@ onBeforeUnmount(() => {
             </div>
             <!-- 播放中暂停的中心图标：不拦截点击，点击穿透后由 video/slot 切换播放态 -->
             <Transition name="center-fade">
-              <div v-if="activeItem && !playing && !showOnlineBuffering" class="center-play" aria-hidden="true">
+              <div v-if="activeItem && !playing && !showBuffering" class="center-play" aria-hidden="true">
                 <svg viewBox="0 0 24 24"><path d="m9 7 8 5-8 5z" /></svg>
               </div>
             </Transition>
@@ -1662,7 +1412,7 @@ onBeforeUnmount(() => {
             <div v-if="error" class="player-error">{{ error }}</div>
           </div>
 
-          <div v-show="showDomControls" class="controls">
+          <div class="controls">
             <div
               class="timeline-wrap"
               :style="{ '--played': `${progress}%`, '--buffered': `${Math.max(progress, bufferedPercent)}%` }"
@@ -2249,12 +1999,6 @@ onBeforeUnmount(() => {
             <span>复制文件路径</span>
           </button>
         </template>
-        <template v-if="mpvAvailable">
-          <div class="ctx-divider"></div>
-          <button class="ctx-item" @click="openMpvConfig">
-            <span>mpv 高级配置</span>
-          </button>
-        </template>
       </div>
     </Teleport>
   </div>
@@ -2298,16 +2042,14 @@ onBeforeUnmount(() => {
 .mode-tabs button:hover { color: var(--p-text); }
 .mode-tabs button:active { transform: scale(.97); }
 .mode-tabs button.active { color: #ffffff; background: var(--p-blue); box-shadow: 0 1px 3px rgba(0,0,0,.18); }
-.toolbar-actions { display: flex; justify-content: flex-end; gap: 7px; }
-.toolbar-actions button, .welcome-actions button {
+.welcome-actions button {
   min-height: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 11px;
   border: 1px solid var(--p-line); border-radius: 9px; color: var(--p-text-2); background: #ffffff; font-size: 11px; transition: .12s ease;
 }
-.toolbar-actions svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.toolbar-actions button:hover, .welcome-actions button:hover { background: var(--p-raised); border-color: var(--stroke-strong, rgba(17,17,17,.14)); }
-.toolbar-actions button:active, .welcome-actions button:active { transform: scale(.97); }
-.toolbar-actions .primary-btn, .welcome-actions .primary-btn { border-color: var(--p-blue); color: #ffffff; background: var(--p-blue); }
-.toolbar-actions .primary-btn:hover, .welcome-actions .primary-btn:hover { background: #000000; }
+.welcome-actions button:hover { background: var(--p-raised); border-color: var(--stroke-strong, rgba(17,17,17,.14)); }
+.welcome-actions button:active { transform: scale(.97); }
+.welcome-actions .primary-btn { border-color: var(--p-blue); color: #ffffff; background: var(--p-blue); }
+.welcome-actions .primary-btn:hover { background: #000000; }
 button:disabled { cursor: default; opacity: .4; }
 .player-body { min-height: 0; flex: 1; display: grid; grid-template-columns: minmax(440px,1fr) 308px; grid-template-areas: "stage panel"; }
 .compact .player-body { grid-template-columns: minmax(440px,1fr); }
@@ -2315,24 +2057,6 @@ button:disabled { cursor: default; opacity: .4; }
 .content-panel { grid-area: panel; min-width: 0; overflow-y: auto; border-left: 1px solid var(--p-line); background: var(--p-panel); }
 .stage { position: relative; min-height: 0; flex: 1; display: grid; place-items: center; overflow: hidden; background: #050506; }
 video { width: 100%; height: 100%; object-fit: contain; background: #050506; }
-/* mpv 宿主占位：决定原生子窗口的对齐区域，自身保持纯黑背景 */
-.mpv-slot {
-  position: absolute; inset: 0; z-index: 1;
-  width: 100%; height: 100%;
-  background: #000000;
-}
-/* 内核标识，左上角小徽标，不拦截鼠标 */
-.mpv-badge {
-  position: absolute; left: 12px; top: 12px; z-index: 3;
-  pointer-events: none;
-}
-.mpv-badge span {
-  display: inline-block; padding: 3px 9px;
-  border: 1px solid rgba(255,255,255,.25); border-radius: 6px;
-  color: rgba(255,255,255,.9); background: rgba(0,0,0,.45);
-  backdrop-filter: blur(8px); font-size: 10px; font-weight: 600;
-  letter-spacing: .5px;
-}
 /* 暂停中心图标：半透明黑圆 + 白色播放三角，鼠标穿透不挡点击 */
 .center-play {
   position: absolute; inset: 0; z-index: 4;

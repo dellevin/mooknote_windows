@@ -18,95 +18,95 @@ const material = ref<'mica' | 'solid'>('solid')
 const themeOverrides = computed(() => {
   const s = currentSkin.value
   return {
-  common: {
-    fontFamily: currentFontStack.value,
-    fontFamilyMono: "'Cascadia Code', Consolas, monospace",
-    // 圆角层级对齐手机端：控件 8/10、卡片 12、弹窗 14
-    borderRadius: '10px',
-    borderRadiusSmall: '8px',
-    primaryColor: s.primary,
-    primaryColorHover: s.primaryHover,
-    primaryColorPressed: s.primaryPressed,
-    primaryColorSuppl: s.primary,
-    // Fluent 细描边
-    borderColor: 'rgba(17,17,17,0.14)',
-    borderColorHover: 'rgba(17,17,17,0.32)',
-    // 统一一条 Fluent 减速曲线
-    cubicBezierEaseInOut: 'cubic-bezier(0.1,0.9,0.2,1)',
-    cubicBezierEaseOut: 'cubic-bezier(0.1,0.9,0.2,1)',
-    cubicBezierEaseIn: 'cubic-bezier(0.1,0.9,0.2,1)',
-    duration1: '100ms',
-    duration2: '200ms',
-    duration3: '250ms'
-  },
-  Button: {
-    borderRadiusTiny: '6px',
-    borderRadiusSmall: '8px',
-    borderRadiusMedium: '10px',
-    borderRadiusLarge: '12px',
-    fontWeight: '500',
-    // 实心主按钮：主色底 + onPrimary 文字
-    textColorPrimary: s.onPrimary,
-    textColorHoverPrimary: s.onPrimary,
-    textColorPressedPrimary: s.onPrimary,
-    textColorFocusPrimary: s.onPrimary,
-    // 文字/幽灵按钮在浅色表面上，必须用 ink（黑皮肤下不能用近白）
-    textColorTextPrimary: s.ink,
-    textColorTextHoverPrimary: s.ink,
-    textColorTextPressedPrimary: s.ink,
-    textColorTextFocusPrimary: s.ink,
-    textColorGhostPrimary: s.ink,
-    textColorGhostHoverPrimary: s.ink,
-    textColorGhostPressedPrimary: s.ink,
-    textColorGhostFocusPrimary: s.ink
-  },
-  Input: {
-    borderRadius: '8px'
-  },
-  InputNumber: {
-    borderRadius: '8px'
-  },
-  Select: {
-    peers: {
-      InternalSelection: { borderRadius: '8px' }
-    }
-  },
-  Card: {
-    borderRadius: '12px'
-  },
-  Tag: {
-    borderRadius: '6px'
-  },
-  // 选中类小控件在浅色表面上保持深色墨点（近白主色会看不见）
-  Checkbox: {
-    colorChecked: s.primary,
-    borderChecked: `1px solid ${s.primary}`,
-    borderFocus: `1px solid ${s.primary}`,
-    checkMarkColor: s.onPrimary
-  },
-  Radio: {
-    dotColorActive: s.ink,
-    boxShadowActive: `inset 0 0 0 1px ${s.ink}`,
-    boxShadowHover: `inset 0 0 0 1px ${s.ink}`,
-    buttonTextColorActive: s.ink
-  },
-  Switch: {
-    railColorActive: s.primary,
-    buttonColor: s.onPrimary
-  },
-  Tabs: {
-    tabTextColorActiveLine: s.ink,
-    tabTextColorHoverLine: s.ink,
-    tabTextColorActiveBar: s.ink,
-    tabTextColorActiveCard: s.ink,
-    barColor: s.ink
-  },
-  Pagination: {
-    itemTextColorActive: s.ink
-  },
-  Menu: {
-    borderRadius: '10px'
-  }
+    common: {
+      fontFamily: currentFontStack.value,
+      fontFamilyMono: "'Cascadia Code', Consolas, monospace",
+      // 圆角层级对齐手机端：控件 8/10、卡片 12、弹窗 14
+      borderRadius: '10px',
+      borderRadiusSmall: '8px',
+      primaryColor: s.primary,
+      primaryColorHover: s.primaryHover,
+      primaryColorPressed: s.primaryPressed,
+      primaryColorSuppl: s.primary,
+      // Fluent 细描边
+      borderColor: 'rgba(17,17,17,0.14)',
+      borderColorHover: 'rgba(17,17,17,0.32)',
+      // 统一一条 Fluent 减速曲线
+      cubicBezierEaseInOut: 'cubic-bezier(0.1,0.9,0.2,1)',
+      cubicBezierEaseOut: 'cubic-bezier(0.1,0.9,0.2,1)',
+      cubicBezierEaseIn: 'cubic-bezier(0.1,0.9,0.2,1)',
+      duration1: '100ms',
+      duration2: '200ms',
+      duration3: '250ms',
+    },
+    Button: {
+      borderRadiusTiny: '6px',
+      borderRadiusSmall: '8px',
+      borderRadiusMedium: '10px',
+      borderRadiusLarge: '12px',
+      fontWeight: '500',
+      // 实心主按钮：主色底 + onPrimary 文字
+      textColorPrimary: s.onPrimary,
+      textColorHoverPrimary: s.onPrimary,
+      textColorPressedPrimary: s.onPrimary,
+      textColorFocusPrimary: s.onPrimary,
+      // 文字/幽灵按钮在浅色表面上，必须用 ink（黑皮肤下不能用近白）
+      textColorTextPrimary: s.ink,
+      textColorTextHoverPrimary: s.ink,
+      textColorTextPressedPrimary: s.ink,
+      textColorTextFocusPrimary: s.ink,
+      textColorGhostPrimary: s.ink,
+      textColorGhostHoverPrimary: s.ink,
+      textColorGhostPressedPrimary: s.ink,
+      textColorGhostFocusPrimary: s.ink,
+    },
+    Input: {
+      borderRadius: '8px',
+    },
+    InputNumber: {
+      borderRadius: '8px',
+    },
+    Select: {
+      peers: {
+        InternalSelection: { borderRadius: '8px' },
+      },
+    },
+    Card: {
+      borderRadius: '12px',
+    },
+    Tag: {
+      borderRadius: '6px',
+    },
+    // 选中类小控件在浅色表面上保持深色墨点（近白主色会看不见）
+    Checkbox: {
+      colorChecked: s.primary,
+      borderChecked: `1px solid ${s.primary}`,
+      borderFocus: `1px solid ${s.primary}`,
+      checkMarkColor: s.onPrimary,
+    },
+    Radio: {
+      dotColorActive: s.ink,
+      boxShadowActive: `inset 0 0 0 1px ${s.ink}`,
+      boxShadowHover: `inset 0 0 0 1px ${s.ink}`,
+      buttonTextColorActive: s.ink,
+    },
+    Switch: {
+      railColorActive: s.primary,
+      buttonColor: s.onPrimary,
+    },
+    Tabs: {
+      tabTextColorActiveLine: s.ink,
+      tabTextColorHoverLine: s.ink,
+      tabTextColorActiveBar: s.ink,
+      tabTextColorActiveCard: s.ink,
+      barColor: s.ink,
+    },
+    Pagination: {
+      itemTextColorActive: s.ink,
+    },
+    Menu: {
+      borderRadius: '10px',
+    },
   }
 })
 
@@ -117,16 +117,25 @@ const I = {
   player: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/>',
   book: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
   game: '<line x1="6" x2="10" y1="11" y2="11"/><line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258A4 4 0 0 0 17.32 5z"/>',
-  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  users:
+    '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   list: '<line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/>',
+  review:
+    '<path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/><path d="M8 8h8"/><path d="M8 12h5"/>',
+  quote:
+    '<path d="M3 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2H4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h3c0 3-1 5-4 6z"/><path d="M14 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2h-4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h3c0 3-1 5-4 6z"/>',
   note: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/>',
   grid: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
-  calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
-  image: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+  calendar:
+    '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+  image:
+    '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
   gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
   tag: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
-  trash: '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>',
-  tools: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>'
+  trash:
+    '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>',
+  tools:
+    '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
 }
 
 type NavItem = {
@@ -194,13 +203,15 @@ const NAV_META: Record<string, { icon: string; accent?: string }> = {
   '/games': { icon: I.game, accent: '#ea580c' },
   '/notes': { icon: I.note, accent: '#0891b2' },
   '/playlists': { icon: I.list },
+  '/reviews': { icon: I.review, accent: '#c2415d' },
+  '/book-excerpts': { icon: I.quote, accent: '#b7791f' },
   '/calendar': { icon: I.calendar },
   '/tags': { icon: I.tag },
   '/people': { icon: I.users },
   '/gallery': { icon: I.image },
   '/custom': { icon: I.grid },
   '/tools': { icon: I.tools },
-  '/bin': { icon: I.trash }
+  '/bin': { icon: I.trash },
 }
 
 // 三组分区，对齐手机端「我的」页的功能归类
@@ -213,7 +224,7 @@ const navGroups = computed<NavGroup[]>(() =>
           label: it.label,
           to: it.id,
           icon: NAV_META[it.id]?.icon ?? I.grid,
-          accent: NAV_META[it.id]?.accent
+          accent: NAV_META[it.id]?.accent,
         })),
         // 用户自定义的各分类直接进入对应条目页
         ...customModules.value
@@ -224,9 +235,9 @@ const navGroups = computed<NavGroup[]>(() =>
             icon: '',
             accent: '#7c3aed',
             raw: true,
-            moduleIcon: m.icon
-          }))
-      ]
+            moduleIcon: m.icon,
+          })),
+      ],
     },
     {
       title: '探索',
@@ -234,34 +245,38 @@ const navGroups = computed<NavGroup[]>(() =>
         label: it.label,
         to: it.id,
         icon: NAV_META[it.id]?.icon ?? I.grid,
-        accent: NAV_META[it.id]?.accent
-      }))
+        accent: NAV_META[it.id]?.accent,
+      })),
     },
     {
       title: '',
       items: [
         ...(readerRunning.value || readerEmbedded.value
-          ? [{
-              label: '阅读器',
-              to: readerEmbedded.value ? '/reader-embed' : '/reader-running',
-              icon: I.book,
-              accent: '#16a34a',
-              runningTool: 'reader' as const
-            }]
+          ? [
+              {
+                label: '阅读器',
+                to: readerEmbedded.value ? '/reader-embed' : '/reader-running',
+                icon: I.book,
+                accent: '#16a34a',
+                runningTool: 'reader' as const,
+              },
+            ]
           : []),
         ...(playerRunning.value || playerEmbedded.value
-          ? [{
-              label: '播放器',
-              to: playerEmbedded.value ? '/player-embed' : '/player-running',
-              icon: I.player,
-              accent: '#5368eb',
-              runningTool: 'player' as const
-            }]
+          ? [
+              {
+                label: '播放器',
+                to: playerEmbedded.value ? '/player-embed' : '/player-running',
+                icon: I.player,
+                accent: '#5368eb',
+                runningTool: 'player' as const,
+              },
+            ]
           : []),
-        { label: '设置', to: '/settings', icon: I.gear }
-      ]
-    }
-  ].filter((g) => g.items.length > 0)
+        { label: '设置', to: '/settings', icon: I.gear },
+      ],
+    },
+  ].filter((g) => g.items.length > 0),
 )
 
 // 进入/离开自定义页面后刷新侧边栏，保证新建/删除分类及时同步
@@ -288,7 +303,7 @@ watch(
   (p) => {
     profileOpen.value = false
     if (p.startsWith('/custom')) void loadCustomModules()
-  }
+  },
 )
 
 const nickname = ref('')
@@ -313,7 +328,7 @@ async function saveProfile(): Promise<void> {
   motto.value = draftMotto.value.trim()
   await Promise.all([
     window.mook.prefs.set('nickname', nickname.value),
-    window.mook.prefs.set('motto', motto.value)
+    window.mook.prefs.set('motto', motto.value),
   ])
   editOpen.value = false
 }
@@ -368,7 +383,7 @@ onMounted(async () => {
   await Promise.all([refreshReaderRunning(), refreshPlayerRunning()])
   window.mook.reader.onStateChanged((open: boolean) => (readerRunning.value = open))
   stopPlayerStateListener = window.mook.player.onStateChanged(
-    (open: boolean) => (playerRunning.value = open)
+    (open: boolean) => (playerRunning.value = open),
   )
   window.mook.window.onMaximizedChange((v) => (isMaximized.value = v))
   window.mook.window.onCloseQuery(() => {
@@ -418,11 +433,7 @@ function onRailPointerUp(): void {
       <n-dialog-provider>
         <!-- 独立透明窗口（截屏选区）：只渲染路由页，无标题栏/侧栏/悬浮球 -->
         <router-view v-if="bareMode" />
-        <div
-          v-else
-          class="app-root"
-          :class="`mat-${material}`"
-        >
+        <div v-else class="app-root" :class="`mat-${material}`">
           <!-- 自定义标题栏：左侧品牌标识 + 可拖拽区，右侧自绘最小化/最大化/关闭 -->
           <div class="app-titlebar">
             <div class="tb-left">
@@ -438,16 +449,45 @@ function onRailPointerUp(): void {
               </button>
               <button class="tb-btn" title="最大化/还原" @click="winToggleMax">
                 <svg v-if="!isMaximized" viewBox="0 0 12 12" width="12" height="12">
-                  <rect x="2.5" y="2.5" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1" />
+                  <rect
+                    x="2.5"
+                    y="2.5"
+                    width="7"
+                    height="7"
+                    rx="1"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1"
+                  />
                 </svg>
                 <svg v-else viewBox="0 0 12 12" width="12" height="12">
-                  <rect x="3.5" y="2" width="6.5" height="6.5" rx="1" fill="none" stroke="currentColor" stroke-width="1" />
-                  <path d="M5 2.5V4H2.5v5.5H7V8" fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round" />
+                  <rect
+                    x="3.5"
+                    y="2"
+                    width="6.5"
+                    height="6.5"
+                    rx="1"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1"
+                  />
+                  <path
+                    d="M5 2.5V4H2.5v5.5H7V8"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1"
+                    stroke-linejoin="round"
+                  />
                 </svg>
               </button>
               <button class="tb-btn tb-close" title="关闭" @click="winClose">
                 <svg viewBox="0 0 12 12" width="12" height="12">
-                  <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" />
+                  <path
+                    d="M2.5 2.5l7 7M9.5 2.5l-7 7"
+                    stroke="currentColor"
+                    stroke-width="1.1"
+                    stroke-linecap="round"
+                  />
                 </svg>
               </button>
             </div>
@@ -478,74 +518,88 @@ function onRailPointerUp(): void {
                   <div v-if="gi > 0" class="rail-divider"></div>
                   <div v-if="group.title" class="nav-group-title">{{ group.title }}</div>
                   <template v-for="item in group.items">
-                  <button
-                    v-if="item.runningTool && item.to.endsWith('-running')"
-                    :key="item.to"
-                    type="button"
-                    class="rail-item rail-item-running"
-                    :title="`点击切换到${item.label}`"
-                    @click="focusRunningTool(item.runningTool)"
-                  >
-                    <svg
-                      class="rail-icon"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      v-html="item.icon"
-                    />
-                    <span class="rail-label">{{ item.label }}</span>
-                    <span
-                      class="rail-running-close"
-                      :title="`关闭${item.label}`"
-                      @click="killRunningTool(item.runningTool, $event)"
+                    <button
+                      v-if="item.runningTool && item.to.endsWith('-running')"
+                      :key="item.to"
+                      type="button"
+                      class="rail-item rail-item-running"
+                      :title="`点击切换到${item.label}`"
+                      @click="focusRunningTool(item.runningTool)"
                     >
-                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none"
-                        stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-                        <path d="M18 6 6 18M6 6l12 12" />
-                      </svg>
-                    </span>
-                  </button>
-                  <router-link
-                    v-else
-                    :key="item.to"
-                    :to="item.to"
-                    class="rail-item"
-                    :class="{ 'rail-item-running': !!item.runningTool }"
-                    exact-active-class="active"
-                  >
-                    <ModuleIcon
-                      v-if="item.raw"
-                      class="rail-icon"
-                      :icon="item.moduleIcon"
-                      :size="18"
-                    />
-                    <svg
+                      <svg
+                        class="rail-icon"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        v-html="item.icon"
+                      />
+                      <span class="rail-label">{{ item.label }}</span>
+                      <span
+                        class="rail-running-close"
+                        :title="`关闭${item.label}`"
+                        @click="killRunningTool(item.runningTool, $event)"
+                      >
+                        <svg
+                          viewBox="0 0 24 24"
+                          width="13"
+                          height="13"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                        >
+                          <path d="M18 6 6 18M6 6l12 12" />
+                        </svg>
+                      </span>
+                    </button>
+                    <router-link
                       v-else
-                      class="rail-icon"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      v-html="item.icon"
-                    />
-                    <span class="rail-label">{{ item.label }}</span>
-                    <span
-                      v-if="item.runningTool"
-                      class="rail-running-close"
-                      :title="`退出内嵌${item.label}`"
-                      @click="killRunningTool(item.runningTool, $event)"
+                      :key="item.to"
+                      :to="item.to"
+                      class="rail-item"
+                      :class="{ 'rail-item-running': !!item.runningTool }"
+                      exact-active-class="active"
                     >
-                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none"
-                        stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-                        <path d="M18 6 6 18M6 6l12 12" />
-                      </svg>
-                    </span>
-                  </router-link>
+                      <ModuleIcon
+                        v-if="item.raw"
+                        class="rail-icon"
+                        :icon="item.moduleIcon"
+                        :size="18"
+                      />
+                      <svg
+                        v-else
+                        class="rail-icon"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        v-html="item.icon"
+                      />
+                      <span class="rail-label">{{ item.label }}</span>
+                      <span
+                        v-if="item.runningTool"
+                        class="rail-running-close"
+                        :title="`退出内嵌${item.label}`"
+                        @click="killRunningTool(item.runningTool, $event)"
+                      >
+                        <svg
+                          viewBox="0 0 24 24"
+                          width="13"
+                          height="13"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                        >
+                          <path d="M18 6 6 18M6 6l12 12" />
+                        </svg>
+                      </span>
+                    </router-link>
                   </template>
                 </div>
               </div>
@@ -565,12 +619,17 @@ function onRailPointerUp(): void {
             <div v-if="profileOpen" class="profile-wrap">
               <div class="profile-backdrop" @click="profileOpen = false"></div>
               <div class="profile-card">
-                <button
-                  class="profile-edit-icon"
-                  title="编辑资料"
-                  @click="startEditProfile"
-                >
-                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <button class="profile-edit-icon" title="编辑资料" @click="startEditProfile">
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="15"
+                    height="15"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
                     <path d="M12 20h9" />
                     <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
                   </svg>
@@ -586,7 +645,15 @@ function onRailPointerUp(): void {
           </transition>
 
           <!-- 编辑资料弹窗 -->
-          <NModal :show="editOpen" :auto-focus="false" @update:show="(v) => { if (!v) cancelEditProfile() }">
+          <NModal
+            :show="editOpen"
+            :auto-focus="false"
+            @update:show="
+              (v) => {
+                if (!v) cancelEditProfile()
+              }
+            "
+          >
             <div class="profile-edit-dlg">
               <div class="ped-head">
                 <span class="ped-title">编辑资料</span>
@@ -812,7 +879,9 @@ body.rail-resizing {
   cursor: pointer;
 }
 .user:hover .avatar {
-  box-shadow: 0 0 0 2px var(--rail-handle), 0 2px 10px rgba(0, 0, 0, 0.18);
+  box-shadow:
+    0 0 0 2px var(--rail-handle),
+    0 2px 10px rgba(0, 0, 0, 0.18);
   transform: scale(1.05);
 }
 .avatar {
@@ -904,9 +973,13 @@ body.rail-resizing {
   text-align: left;
   color: #16a34a;
 }
-.rail-item-running .rail-label { font-weight: 600; }
+.rail-item-running .rail-label {
+  font-weight: 600;
+}
 /* 内嵌阅读器处于当前路由时会叠加 .active，统一仍用运行绿，避免变成黑色 */
-.rail-item-running.active { color: #16a34a; }
+.rail-item-running.active {
+  color: #16a34a;
+}
 .rail-running-close {
   margin-left: auto;
   flex-shrink: 0;
@@ -918,9 +991,14 @@ body.rail-resizing {
   justify-content: center;
   color: var(--rail-text);
   opacity: 0;
-  transition: opacity 0.12s, background-color 0.12s, color 0.12s;
+  transition:
+    opacity 0.12s,
+    background-color 0.12s,
+    color 0.12s;
 }
-.rail-item-running:hover .rail-running-close { opacity: 0.75; }
+.rail-item-running:hover .rail-running-close {
+  opacity: 0.75;
+}
 .rail-running-close:hover {
   opacity: 1 !important;
   background: #e81123;
@@ -1054,7 +1132,9 @@ body.rail-resizing {
   cursor: pointer;
   padding: 5px 9px;
   border-radius: 7px;
-  transition: background 0.14s ease, color 0.14s ease;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease;
 }
 .ped-close:hover {
   background: rgba(17, 17, 17, 0.06);

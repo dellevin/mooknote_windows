@@ -11,7 +11,7 @@ import {
   NDatePicker,
   NDynamicTags,
   NSpin,
-  useMessage
+  useMessage,
 } from 'naive-ui'
 import type { Person, PersonInput, TmdbPersonSearchItem } from '@shared/types'
 import { toImgUrl, remoteImg, isoToTs, tsToIso, plain } from '@/utils/image'
@@ -35,13 +35,14 @@ const form = ref({
   occupation: [] as string[],
   summary: '',
   photoPath: null as string | null,
-  coverOffset: 0
+  photoPaths: [] as string[],
+  coverOffset: 0,
 })
 
 const genderOptions = [
   { label: '男', value: 'male' },
   { label: '女', value: 'female' },
-  { label: '其他', value: 'other' }
+  { label: '其他', value: 'other' },
 ]
 
 // ── 从 TMDB 拉取人物信息 ──
@@ -111,7 +112,8 @@ watch(
         occupation: [...p.occupation],
         summary: p.summary ?? '',
         photoPath: p.photoPath,
-        coverOffset: p.coverOffset
+        photoPaths: [...p.photoPaths],
+        coverOffset: p.coverOffset,
       }
     } else {
       form.value = {
@@ -124,10 +126,11 @@ watch(
         occupation: [],
         summary: '',
         photoPath: null,
-        coverOffset: 0
+        photoPaths: [],
+        coverOffset: 0,
       }
     }
-  }
+  },
 )
 
 async function pickPhoto(): Promise<void> {
@@ -138,6 +141,20 @@ async function pickPhoto(): Promise<void> {
   } finally {
     picking.value = false
   }
+}
+
+async function pickPoster(): Promise<void> {
+  picking.value = true
+  try {
+    const p = await window.mook.person.pickPhoto(form.value.id)
+    if (p) form.value.photoPaths = [...form.value.photoPaths.filter((path) => path !== p), p]
+  } finally {
+    picking.value = false
+  }
+}
+
+function removePoster(path: string): void {
+  form.value.photoPaths = form.value.photoPaths.filter((p) => p !== path)
 }
 
 async function save(): Promise<void> {
@@ -155,7 +172,8 @@ async function save(): Promise<void> {
     occupation: form.value.occupation,
     summary: form.value.summary.trim() || null,
     photoPath: form.value.photoPath,
-    coverOffset: form.value.coverOffset
+    photoPaths: form.value.photoPaths,
+    coverOffset: form.value.coverOffset,
   }
   saving.value = true
   try {
@@ -172,11 +190,7 @@ async function save(): Promise<void> {
 </script>
 
 <template>
-  <NModal
-    :show="show"
-    @update:show="(v) => emit('update:show', v)"
-    :auto-focus="false"
-  >
+  <NModal :show="show" @update:show="(v) => emit('update:show', v)" :auto-focus="false">
     <div class="editor">
       <div class="head-row">
         <h3>{{ props.person ? '编辑人物' : '新建人物' }}</h3>
@@ -186,9 +200,25 @@ async function save(): Promise<void> {
         <div class="photo-row">
           <div class="photo">
             <img v-if="form.photoPath" :src="toImgUrl(form.photoPath)" />
-            <span v-else>无照片</span>
+            <span v-else>无头像</span>
           </div>
-          <NButton size="small" :loading="picking" @click="pickPhoto">选择照片</NButton>
+          <div class="photo-actions">
+            <NButton size="small" :loading="picking" @click="pickPhoto">选择头像</NButton>
+            <NButton v-if="form.photoPath" size="tiny" text @click="form.photoPath = null">
+              移除头像
+            </NButton>
+          </div>
+        </div>
+        <div class="poster-head">
+          <span>人物海报</span>
+          <NButton size="small" :loading="picking" @click="pickPoster">添加海报</NButton>
+        </div>
+        <div class="poster-hint">海报保留原图，与头像分开保存</div>
+        <div v-if="form.photoPaths.length" class="photo-grid">
+          <div v-for="path in form.photoPaths" :key="path" class="photo-thumb poster-thumb">
+            <img :src="toImgUrl(path)" />
+            <span class="remove-photo" title="移除" @click="removePoster(path)">×</span>
+          </div>
         </div>
         <NFormItem label="姓名">
           <NInput v-model:value="form.name" placeholder="人物姓名" />
@@ -233,51 +263,51 @@ async function save(): Promise<void> {
   </NModal>
 
   <NModal v-model:show="tmdbShow" :auto-focus="false">
-      <div class="tmdb-editor">
-        <h3>从 TMDB 获取人物信息</h3>
-        <NSpace class="full" align="center">
-          <NInput
-            v-model:value="tmdbKeyword"
-            placeholder="搜索人物姓名"
-            clearable
-            @keyup.enter="runTmdbSearch"
-          />
-          <NButton type="primary" :loading="tmdbSearching" @click="runTmdbSearch">搜索</NButton>
-        </NSpace>
-        <p class="tmdb-hint">选择对应人物后，仅填充当前表单中为空的字段，已有内容保留。</p>
-        <div class="tmdb-results">
-          <NSpin :show="tmdbSearching">
-            <div v-if="!tmdbSearching && !tmdbResults.length" class="tmdb-empty">暂无结果</div>
-            <button
-              v-for="r in tmdbResults"
-              :key="r.id"
-              type="button"
-              class="tmdb-item"
-              :disabled="tmdbFetching !== null"
-              @click="pickTmdbPerson(r)"
-            >
-              <img
-                v-if="r.profileUrl"
-                :src="remoteImg(r.profileUrl, 'tmdb')"
-                class="tmdb-avatar"
-                loading="lazy"
-              />
-              <span v-else class="tmdb-avatar tmdb-avatar-empty">{{ r.name.slice(0, 1) }}</span>
-              <span class="tmdb-meta">
-                <span class="tmdb-name">{{ r.name }}</span>
-                <span v-if="r.knownFor" class="tmdb-sub">代表作：{{ r.knownFor }}</span>
-              </span>
-              <span v-if="tmdbFetching === r.id" class="tmdb-loading">获取中…</span>
-            </button>
-          </NSpin>
-        </div>
-        <div class="editor-footer">
-          <NSpace justify="end">
-            <NButton @click="tmdbShow = false">取消</NButton>
-          </NSpace>
-        </div>
+    <div class="tmdb-editor">
+      <h3>从 TMDB 获取人物信息</h3>
+      <NSpace class="full" align="center">
+        <NInput
+          v-model:value="tmdbKeyword"
+          placeholder="搜索人物姓名"
+          clearable
+          @keyup.enter="runTmdbSearch"
+        />
+        <NButton type="primary" :loading="tmdbSearching" @click="runTmdbSearch">搜索</NButton>
+      </NSpace>
+      <p class="tmdb-hint">选择对应人物后，仅填充当前表单中为空的字段，已有内容保留。</p>
+      <div class="tmdb-results">
+        <NSpin :show="tmdbSearching">
+          <div v-if="!tmdbSearching && !tmdbResults.length" class="tmdb-empty">暂无结果</div>
+          <button
+            v-for="r in tmdbResults"
+            :key="r.id"
+            type="button"
+            class="tmdb-item"
+            :disabled="tmdbFetching !== null"
+            @click="pickTmdbPerson(r)"
+          >
+            <img
+              v-if="r.profileUrl"
+              :src="remoteImg(r.profileUrl, 'tmdb')"
+              class="tmdb-avatar"
+              loading="lazy"
+            />
+            <span v-else class="tmdb-avatar tmdb-avatar-empty">{{ r.name.slice(0, 1) }}</span>
+            <span class="tmdb-meta">
+              <span class="tmdb-name">{{ r.name }}</span>
+              <span v-if="r.knownFor" class="tmdb-sub">代表作：{{ r.knownFor }}</span>
+            </span>
+            <span v-if="tmdbFetching === r.id" class="tmdb-loading">获取中…</span>
+          </button>
+        </NSpin>
       </div>
-    </NModal>
+      <div class="editor-footer">
+        <NSpace justify="end">
+          <NButton @click="tmdbShow = false">取消</NButton>
+        </NSpace>
+      </div>
+    </div>
+  </NModal>
 </template>
 
 <style scoped>
@@ -415,6 +445,58 @@ async function save(): Promise<void> {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+.photo-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.poster-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  font-size: 13px;
+  color: var(--text-strong);
+}
+.poster-hint {
+  margin-bottom: 10px;
+  font-size: 11px;
+  color: #9aa0ac;
+}
+.photo-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 14px;
+}
+.photo-thumb {
+  position: relative;
+  width: 60px;
+  height: 84px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid rgba(17, 17, 17, 0.14);
+  border-radius: 9px;
+  background: #eef0f4;
+}
+.photo-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.remove-photo {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: rgba(20, 20, 20, 0.68);
+  color: #fff;
+  font-size: 14px;
+  line-height: 16px;
 }
 .grid-2 {
   display: grid;
