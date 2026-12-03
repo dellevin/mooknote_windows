@@ -262,14 +262,16 @@ async function remove(c: Character): Promise<void> {
       </NSpace>
     </div>
     <NSpin :show="loading">
-      <NEmpty v-if="!items.length && !loading" description="还没有角色记录" size="small" />
-      <div v-else class="grid">
-        <div
+      <NEmpty v-if="!items.length && !loading" description="还没有角色记录" size="small" class="section-empty" />
+      <div v-else class="character-masonry">
+        <article
           v-for="c in items"
           :key="c.id"
           class="char-card"
           :class="{ picked: selectMode && selectedIds.has(c.id) }"
+          :tabindex="selectMode ? 0 : -1"
           @click="selectMode ? toggleSelect(c.id) : undefined"
+          @keydown.enter.prevent="selectMode ? toggleSelect(c.id) : undefined"
         >
           <NCheckbox
             v-if="selectMode"
@@ -279,27 +281,30 @@ async function remove(c: Character): Promise<void> {
             @update:checked="() => toggleSelect(c.id)"
           />
           <div class="char-img">
-            <img v-if="c.imagePath" :src="toImgUrl(c.imagePath)" />
+            <img v-if="c.imagePath" :src="toImgUrl(c.imagePath)" :alt="c.name" />
             <div v-else class="img-empty">{{ c.name.slice(0, 1) }}</div>
           </div>
           <div class="char-info">
-            <div class="char-name">
-              {{ c.name }}
-              <span v-if="c.role" class="char-role">（{{ c.role }}）</span>
+            <div class="char-name">{{ c.name }}</div>
+            <div v-if="c.role" class="char-role">{{ c.role }}</div>
+            <div v-if="c.aliases.length" class="char-sub">
+              <span class="info-label">别名</span>{{ c.aliases.join('、') }}
             </div>
-            <div v-if="c.aliases.length" class="char-sub">别名：{{ c.aliases.join('、') }}</div>
-            <div v-if="c.description" class="char-desc">{{ c.description }}</div>
+            <div v-if="c.tags.length" class="char-tags">
+              <span v-for="tag in c.tags" :key="tag">{{ tag }}</span>
+            </div>
+            <p v-if="c.description" class="char-desc">{{ c.description }}</p>
             <div v-if="!selectMode" class="char-actions">
-              <NButton size="tiny" quaternary @click="openEdit(c)">编辑</NButton>
+              <NButton size="tiny" quaternary @click.stop="openEdit(c)">编辑</NButton>
               <NPopconfirm to="body" @positive-click="remove(c)">
                 <template #trigger>
-                  <NButton size="tiny" quaternary type="error">删除</NButton>
+                  <NButton size="tiny" quaternary type="error" @click.stop>删除</NButton>
                 </template>
                 删除该角色？
               </NPopconfirm>
             </div>
           </div>
-        </div>
+        </article>
       </div>
     </NSpin>
 
@@ -417,83 +422,158 @@ async function remove(c: Character): Promise<void> {
   font-weight: 600;
   color: var(--text-strong);
 }
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 10px;
+.section-empty {
+  padding: 38px 0;
+}
+.character-masonry {
+  column-width: 132px;
+  column-count: 4;
+  column-gap: 9px;
 }
 .char-card {
   position: relative;
-  display: flex;
-  gap: 12px;
-  padding: 10px;
-  background: #f8f9fd;
-  border-radius: 10px;
-  border: 1px solid transparent;
+  display: inline-block;
+  width: 100%;
+  margin: 0 0 9px;
+  overflow: hidden;
+  border: 1px solid rgba(17, 17, 17, 0.08);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 1px 3px rgba(20, 24, 36, 0.05);
+  break-inside: avoid;
+  cursor: pointer;
+  transition:
+    border-color var(--d1) var(--fluent-ease),
+    box-shadow var(--d2) var(--fluent-ease),
+    transform var(--d2) var(--fluent-ease);
+}
+.char-card:hover {
+  border-color: rgba(17, 17, 17, 0.16);
+  box-shadow: 0 8px 22px rgba(20, 24, 36, 0.12);
+  transform: translateY(-2px);
 }
 .char-card.picked {
-  border-color: var(--accent, #2563eb);
-  background: color-mix(in srgb, var(--accent, #2563eb) 6%, #f8f9fd);
+  border-color: var(--accent-ink);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-ink) 22%, transparent);
 }
 .pick-box {
   position: absolute;
-  top: 6px;
-  right: 6px;
-  z-index: 1;
+  z-index: 3;
+  top: 7px;
+  left: 7px;
+  padding: 3px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
 }
 .char-img {
-  flex: 0 0 64px;
-  width: 64px;
-  height: 64px;
-  border-radius: 8px;
+  width: 100%;
+  aspect-ratio: 1 / 1;
   overflow: hidden;
-  background: #e2e5ee;
+  background:
+    linear-gradient(135deg, transparent 0 48%, rgba(0, 0, 0, 0.035) 48% 52%, transparent 52%),
+    #eef0f3;
 }
 .char-img img {
   width: 100%;
   height: 100%;
+  display: block;
   object-fit: cover;
+  transition: transform var(--d3) var(--fluent-ease);
+}
+.char-card:hover .char-img img {
+  transform: scale(1.035);
 }
 .img-empty {
+  width: 100%;
   height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #9aa0ac;
-  font-size: 22px;
+  display: grid;
+  place-items: center;
+  color: #8b919d;
+  font-size: 25px;
+  font-weight: 600;
 }
 .char-info {
-  flex: 1;
   min-width: 0;
+  padding: 8px 9px 9px;
 }
 .char-name {
-  font-size: 14px;
-  font-weight: 600;
+  overflow: hidden;
   color: var(--text-strong);
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .char-role {
-  font-size: 12px;
-  font-weight: 400;
-  color: #8a909c;
+  display: inline-flex;
+  margin-top: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: #68707d;
+  background: rgba(17, 17, 17, 0.055);
+  font-size: 10px;
+  line-height: 1.45;
 }
 .char-sub {
-  font-size: 12px;
-  color: #6b7280;
-  margin-top: 2px;
+  margin-top: 6px;
+  overflow: hidden;
+  color: #7b818c;
+  font-size: 10.5px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.info-label {
+  margin-right: 4px;
+  color: var(--text-dim);
+}
+.char-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 6px;
+}
+.char-tags span {
+  max-width: 100%;
+  padding: 1px 5px;
+  overflow: hidden;
+  border-radius: 5px;
+  color: #68707d;
+  background: rgba(17, 17, 17, 0.05);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .char-desc {
-  font-size: 12.5px;
-  color: #5b616c;
-  margin-top: 4px;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  margin: 6px 0 0;
   overflow: hidden;
+  color: #59606b;
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 .char-actions {
   display: flex;
   justify-content: flex-end;
-  margin-top: 4px;
+  gap: 2px;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(17, 17, 17, 0.055);
+}
+@media (max-width: 680px) {
+  .character-masonry {
+    column-width: 112px;
+    column-count: 3;
+    column-gap: 7px;
+  }
+  .char-card {
+    margin-bottom: 7px;
+  }
 }
 .editor {
   width: 560px;

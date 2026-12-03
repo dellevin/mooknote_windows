@@ -18,10 +18,11 @@ import {
   NTag,
   useMessage
 } from 'naive-ui'
-import type { MovieInput, TmdbSearchItem, TmdbDetail } from '@shared/types'
+import type { Movie, MovieInput, TmdbSearchItem, TmdbDetail } from '@shared/types'
 import { MOVIE_STATUS_LABELS, MOVIE_CATEGORY_LABELS } from '@shared/types'
 import { toImgUrl, isoToTs, tsToIso, plain, remoteImg } from '@/utils/image'
-import { tmdbToMovie } from '@/components/search/importHelper'
+import { tmdbToMovie, findExistingByTitle } from '@/components/search/importHelper'
+import DuplicateChoiceDialog from '@/components/search/DuplicateChoiceDialog.vue'
 import TagPickField from '@/components/form/TagPickField.vue'
 
 const props = defineProps<{ show: boolean; editId?: string | null }>()
@@ -33,6 +34,7 @@ const emit = defineEmits<{
 const message = useMessage()
 const saving = ref(false)
 const picking = ref(false)
+const duplicateDialog = ref<InstanceType<typeof DuplicateChoiceDialog> | null>(null)
 
 interface FormState {
   id: string
@@ -162,16 +164,26 @@ function close(): void {
 }
 
 async function save(): Promise<void> {
-  if (!form.title.trim()) {
-    message.warning('请填写影视名称')
+  if (!form.title.trim() || saving.value) {
+    if (!form.title.trim()) message.warning('请填写影视名称')
     return
   }
   saving.value = true
   try {
+    let overwriteTarget: Movie | null = null
+    if (!props.editId) {
+      const existing = await findExistingByTitle('movie', form.title)
+      if (existing) {
+        const action = await duplicateDialog.value?.confirm('影视', existing.title)
+        if (!action) return
+        if (action === 'overwrite') overwriteTarget = existing
+      }
+    }
+
     const payload: MovieInput = {
-      id: form.id,
+      id: overwriteTarget?.id ?? form.id,
       title: form.title.trim(),
-      posterPath: form.posterPath,
+      posterPath: form.posterPath ?? overwriteTarget?.posterPath ?? null,
       releaseDate: tsToIso(form.releaseTs),
       directors: form.directors,
       writers: form.writers,
@@ -182,15 +194,23 @@ async function save(): Promise<void> {
       rating: form.rating,
       status: form.status,
       category: form.category,
-      watchDate: tsToIso(form.watchTs),
-      watchCount: form.watchCount || 0,
+      watchDate: overwriteTarget?.watchDate ?? tsToIso(form.watchTs),
+      watchCount: (overwriteTarget?.watchCount ?? form.watchCount) || 0,
       duration: form.duration || 0,
-      coverOffset: form.coverOffset
+      coverOffset: form.posterPath
+        ? form.coverOffset
+        : (overwriteTarget?.coverOffset ?? form.coverOffset)
     }
     const body = plain(payload)
-    if (props.editId) await window.mook.movie.update(body)
+    if (props.editId || overwriteTarget) await window.mook.movie.update(body)
     else await window.mook.movie.create(body)
-    message.success(props.editId ? '已保存修改' : '已添加')
+    message.success(
+      props.editId
+        ? '已保存修改'
+        : overwriteTarget
+          ? `已覆盖「${payload.title}」`
+          : '已添加'
+    )
     emit('saved')
     close()
   } catch (e) {
@@ -498,6 +518,7 @@ defineExpose({ hydrate })
         </NSpin>
       </div>
     </NModal>
+  <DuplicateChoiceDialog ref="duplicateDialog" />
 </template>
 
 <style scoped>

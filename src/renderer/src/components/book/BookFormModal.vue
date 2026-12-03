@@ -16,9 +16,11 @@ import {
   NRate,
   useMessage
 } from 'naive-ui'
-import type { BookInput, BookStatus } from '@shared/types'
+import type { Book, BookInput, BookStatus } from '@shared/types'
 import { BOOK_STATUS_LABELS, BOOK_CATEGORY_LABELS } from '@shared/types'
 import { toImgUrl, isoToTs, tsToIso, plain } from '@/utils/image'
+import { findExistingByTitle } from '@/components/search/importHelper'
+import DuplicateChoiceDialog from '@/components/search/DuplicateChoiceDialog.vue'
 import TagPickField from '@/components/form/TagPickField.vue'
 
 const props = defineProps<{ show: boolean; editId?: string | null }>()
@@ -30,6 +32,7 @@ const emit = defineEmits<{
 const message = useMessage()
 const saving = ref(false)
 const picking = ref(false)
+const duplicateDialog = ref<InstanceType<typeof DuplicateChoiceDialog> | null>(null)
 
 interface FormState {
   id: string
@@ -160,16 +163,26 @@ function close(): void {
 }
 
 async function save(): Promise<void> {
-  if (!form.title.trim()) {
-    message.warning('请填写书名')
+  if (!form.title.trim() || saving.value) {
+    if (!form.title.trim()) message.warning('请填写书名')
     return
   }
   saving.value = true
   try {
+    let overwriteTarget: Book | null = null
+    if (!props.editId) {
+      const existing = await findExistingByTitle('book', form.title)
+      if (existing) {
+        const action = await duplicateDialog.value?.confirm('书籍', existing.title)
+        if (!action) return
+        if (action === 'overwrite') overwriteTarget = existing
+      }
+    }
+
     const payload: BookInput = {
-      id: form.id,
+      id: overwriteTarget?.id ?? form.id,
       title: form.title.trim(),
-      coverPath: form.coverPath,
+      coverPath: form.coverPath ?? overwriteTarget?.coverPath ?? null,
       authors: form.authors,
       translators: form.translators,
       alternateTitles: form.alternateTitles,
@@ -181,16 +194,24 @@ async function save(): Promise<void> {
       category: form.category,
       isbn: form.isbn.trim() || null,
       publishDate: tsToIso(form.publishTs),
-      startDate: tsToIso(form.startTs),
-      finishDate: tsToIso(form.finishTs),
-      readCount: form.readCount || 0,
-      readDuration: form.readDuration || 0,
-      coverOffset: form.coverOffset
+      startDate: overwriteTarget?.startDate ?? tsToIso(form.startTs),
+      finishDate: overwriteTarget?.finishDate ?? tsToIso(form.finishTs),
+      readCount: (overwriteTarget?.readCount ?? form.readCount) || 0,
+      readDuration: (overwriteTarget?.readDuration ?? form.readDuration) || 0,
+      coverOffset: form.coverPath
+        ? form.coverOffset
+        : (overwriteTarget?.coverOffset ?? form.coverOffset)
     }
     const body = plain(payload)
-    if (props.editId) await window.mook.book.update(body)
+    if (props.editId || overwriteTarget) await window.mook.book.update(body)
     else await window.mook.book.create(body)
-    message.success(props.editId ? '已保存修改' : '已添加')
+    message.success(
+      props.editId
+        ? '已保存修改'
+        : overwriteTarget
+          ? `已覆盖「${payload.title}」`
+          : '已添加'
+    )
     emit('saved')
     close()
   } catch (e) {
@@ -381,6 +402,7 @@ defineExpose({ hydrate })
       </template>
     </NCard>
   </NModal>
+  <DuplicateChoiceDialog ref="duplicateDialog" />
 </template>
 
 <style scoped>

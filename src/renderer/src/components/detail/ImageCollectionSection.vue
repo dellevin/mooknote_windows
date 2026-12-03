@@ -126,11 +126,16 @@ async function remove(id: string): Promise<void> {
       </NSpace>
     </div>
     <NSpin :show="loading">
-      <NEmpty v-if="!items.length && !loading" description="还没有图片" size="small" />
+      <NEmpty
+        v-if="!items.length && !loading"
+        :description="`还没有${title}`"
+        size="small"
+        class="gallery-empty"
+      />
       <NImageGroup v-else>
-        <div class="gallery">
+        <div class="gallery" :class="`${kind}-gallery`">
           <div
-            v-for="it in items"
+            v-for="(it, index) in items"
             :key="it.id"
             class="cell"
             :class="{ picked: selectMode && selectedIds.has(it.id) }"
@@ -138,16 +143,26 @@ async function remove(id: string): Promise<void> {
           >
             <NImage
               :src="toImgUrl(it.imagePath)"
-              object-fit="cover"
+              width="100%"
+              :height="kind === 'screenshot' ? '100%' : undefined"
+              :object-fit="kind === 'poster' ? 'contain' : 'cover'"
               class="img"
               :preview-disabled="selectMode"
             />
+            <span v-if="!selectMode" class="image-index">
+              {{ String(index + 1).padStart(2, '0') }}
+            </span>
+            <div v-if="selectMode" class="selection-mask"></div>
             <div v-if="selectMode" class="pick-box">
-              <NCheckbox :checked="selectedIds.has(it.id)" @click.stop @update:checked="() => toggleSelect(it.id)" />
+              <NCheckbox
+                :checked="selectedIds.has(it.id)"
+                @click.stop
+                @update:checked="() => toggleSelect(it.id)"
+              />
             </div>
             <NPopconfirm v-if="!selectMode" to="body" @positive-click="remove(it.id)">
               <template #trigger>
-                <button class="del">✕</button>
+                <button class="del" type="button" aria-label="移除图片" @click.stop>✕</button>
               </template>
               移除这张图片？
             </NPopconfirm>
@@ -166,53 +181,164 @@ async function remove(id: string): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  gap: 16px;
+  margin-bottom: 14px;
 }
-.gallery {
+.section-title {
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 650;
+}
+.gallery-empty {
+  padding: 42px 0;
+}
+
+/* 海报保留原始比例，以 CSS 多列实现纵向瀑布流。 */
+.poster-gallery {
+  column-width: 132px;
+  column-count: 4;
+  column-gap: 12px;
+}
+.poster-gallery .cell {
+  width: 100%;
+  margin-bottom: 12px;
+  break-inside: avoid;
+}
+.poster-gallery .img,
+.poster-gallery .img :deep(img) {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+/* 截图保持横向网格，不强行套用竖版海报比例。 */
+.screenshot-gallery {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 12px;
 }
+.screenshot-gallery .cell {
+  aspect-ratio: 16 / 9;
+}
+.screenshot-gallery .img,
+.screenshot-gallery .img :deep(img) {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
 .cell {
   position: relative;
-  aspect-ratio: 2 / 3;
-  border-radius: 8px;
   overflow: hidden;
-  background: #eef0f5;
-  border: 2px solid transparent;
+  border: 1px solid rgba(17, 17, 17, 0.08);
+  border-radius: 9px;
+  background: #eef0f3;
+  box-shadow: 0 1px 3px rgba(20, 24, 36, 0.06);
+  cursor: zoom-in;
+  transition:
+    border-color var(--d1) var(--fluent-ease),
+    box-shadow var(--d2) var(--fluent-ease),
+    transform var(--d2) var(--fluent-ease);
+}
+.cell:hover {
+  border-color: rgba(17, 17, 17, 0.16);
+  box-shadow: 0 8px 22px rgba(20, 24, 36, 0.13);
+  transform: translateY(-2px);
 }
 .cell.picked {
-  border-color: var(--accent, #2563eb);
+  border-color: var(--accent-ink);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-ink) 24%, transparent);
+  cursor: pointer;
+}
+.img {
+  overflow: hidden;
+}
+.selection-mask {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  background: color-mix(in srgb, var(--accent-ink) 12%, transparent);
+  pointer-events: none;
 }
 .pick-box {
   position: absolute;
-  top: 6px;
-  left: 6px;
-  z-index: 1;
-  padding: 2px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.45);
+  z-index: 2;
+  top: 7px;
+  left: 7px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
 }
-.img {
-  width: 100%;
-  height: 100%;
+.image-index {
+  position: absolute;
+  z-index: 1;
+  left: 7px;
+  bottom: 7px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  color: rgba(255, 255, 255, 0.9);
+  background: rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(6px);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transform: translateY(3px);
+  transition:
+    opacity var(--d1) var(--fluent-ease),
+    transform var(--d1) var(--fluent-ease);
+  pointer-events: none;
 }
 .del {
   position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: none;
-  background: rgba(0, 0, 0, 0.6);
+  z-index: 2;
+  top: 7px;
+  right: 7px;
+  width: 25px;
+  height: 25px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 7px;
+  background: rgba(20, 22, 27, 0.66);
+  backdrop-filter: blur(8px);
   color: #fff;
-  font-size: 11px;
   cursor: pointer;
+  font-size: 11px;
   opacity: 0;
-  transition: opacity 0.15s;
+  transform: translateY(-3px);
+  transition:
+    opacity var(--d1) var(--fluent-ease),
+    background var(--d1) var(--fluent-ease),
+    transform var(--d1) var(--fluent-ease);
 }
-.cell:hover .del {
+.del:hover {
+  background: rgba(196, 43, 28, 0.88);
+}
+.cell:hover .del,
+.cell:hover .image-index,
+.del:focus-visible {
   opacity: 1;
+  transform: translateY(0);
+}
+.del:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+
+@media (max-width: 680px) {
+  .poster-gallery {
+    column-width: 118px;
+    column-count: 3;
+    column-gap: 9px;
+  }
+  .poster-gallery .cell {
+    margin-bottom: 9px;
+  }
+  .screenshot-gallery {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 9px;
+  }
 }
 </style>

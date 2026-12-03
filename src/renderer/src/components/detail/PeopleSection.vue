@@ -337,37 +337,48 @@ async function onPersonCreated(p: Person): Promise<void> {
       </NSpace>
     </div>
     <NSpin :show="loading">
-      <NEmpty v-if="!links.length && !loading" description="还没有关联人物" size="small" />
+      <NEmpty v-if="!links.length && !loading" description="还没有关联人物" size="small" class="section-empty" />
       <div v-for="[role, list] in grouped" :key="role" class="role-group">
-        <div class="role-label">{{ role }}</div>
-        <div class="people-row">
-          <div
+        <div class="role-label">{{ role }}<span>{{ list.length }}</span></div>
+        <div class="people-masonry">
+          <article
             v-for="l in list"
             :key="l.id"
-            class="person-chip"
+            class="person-card"
             :class="{ picked: selectMode && selectedIds.has(l.id) }"
+            :tabindex="selectMode ? 0 : -1"
             @click="selectMode ? toggleSelect(l.id) : undefined"
+            @keydown.enter.prevent="selectMode ? toggleSelect(l.id) : undefined"
           >
             <NCheckbox
               v-if="selectMode"
-              class="chip-check"
+              class="card-check"
               :checked="selectedIds.has(l.id)"
               @click.stop
               @update:checked="() => toggleSelect(l.id)"
             />
-            <button type="button" class="chip-open" @click="selectMode ? undefined : openDetail(l)">
-              <span class="chip-avatar">
-                <img v-if="l.photoPath" :src="toImgUrl(l.photoPath)" />
+            <button
+              v-if="!selectMode"
+              type="button"
+              class="person-open"
+              @click="openDetail(l)"
+            >
+              <div class="person-photo">
+                <img v-if="l.photoPath" :src="toImgUrl(l.photoPath)" :alt="l.name" />
                 <span v-else>{{ l.name.slice(0, 1) }}</span>
-              </span>
-              <span class="chip-info">
-                <span class="chip-name">{{ l.name }}</span>
-                <span v-if="l.characterName" class="chip-char">饰 {{ l.characterName }}</span>
-              </span>
+              </div>
+              <div class="person-body">
+                <div class="person-name">{{ l.name }}</div>
+                <div v-if="l.characterName" class="person-character">饰 {{ l.characterName }}</div>
+                <div v-if="l.occupation.length" class="person-tags">
+                  <span v-for="item in l.occupation.slice(0, 2)" :key="item">{{ item }}</span>
+                </div>
+              </div>
             </button>
             <NPopconfirm v-if="!selectMode" to="body" @positive-click="remove(l)">
               <template #trigger>
                 <NButton
+                  class="person-remove"
                   size="tiny"
                   quaternary
                   type="error"
@@ -378,7 +389,7 @@ async function onPersonCreated(p: Person): Promise<void> {
               </template>
               移除该人物关联？
             </NPopconfirm>
-          </div>
+          </article>
         </div>
       </div>
     </NSpin>
@@ -546,82 +557,181 @@ async function onPersonCreated(p: Person): Promise<void> {
   font-weight: 600;
   color: var(--text-strong);
 }
+.section-empty {
+  padding: 38px 0;
+}
 .role-group {
-  margin-bottom: 12px;
+  margin-bottom: 18px;
 }
 .role-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 9px;
+  color: var(--text-strong);
   font-size: 12px;
-  color: #8a909c;
-  margin-bottom: 6px;
+  font-weight: 650;
 }
-.people-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.role-label span {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 999px;
+  color: var(--text-dim);
+  background: rgba(17, 17, 17, 0.055);
+  font-size: 10px;
+  font-weight: 500;
 }
-.person-chip {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
-  background: #f8f9fd;
-  border-radius: 10px;
-  border: 1px solid transparent;
+.people-masonry {
+  column-width: 122px;
+  column-count: 5;
+  column-gap: 9px;
 }
-.person-chip.picked {
-  border-color: var(--accent, #2563eb);
-  background: color-mix(in srgb, var(--accent, #2563eb) 6%, #f8f9fd);
+.person-card {
+  position: relative;
+  display: inline-block;
+  width: 100%;
+  margin: 0 0 9px;
+  overflow: hidden;
+  border: 1px solid rgba(17, 17, 17, 0.08);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 1px 3px rgba(20, 24, 36, 0.05);
+  break-inside: avoid;
+  cursor: pointer;
+  transition:
+    border-color var(--d1) var(--fluent-ease),
+    box-shadow var(--d2) var(--fluent-ease),
+    transform var(--d2) var(--fluent-ease);
 }
-.chip-check {
-  flex-shrink: 0;
+.person-card:hover {
+  border-color: rgba(17, 17, 17, 0.16);
+  box-shadow: 0 8px 22px rgba(20, 24, 36, 0.12);
+  transform: translateY(-2px);
 }
-.chip-open {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.person-card.picked {
+  border-color: var(--accent-ink);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-ink) 22%, transparent);
+}
+.person-open {
+  display: block;
+  width: 100%;
   padding: 0;
-  border: none;
+  border: 0;
   background: transparent;
+  color: inherit;
   cursor: pointer;
   text-align: left;
 }
-.chip-open:hover .chip-name {
-  color: var(--accent, #2563eb);
-}
-.chip-avatar {
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
+.person-photo {
+  width: 100%;
+  aspect-ratio: 1 / 1;
   overflow: hidden;
-  background: #e2e5ee;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #9aa0ac;
-  font-size: 15px;
-  flex: 0 0 38px;
+  background:
+    linear-gradient(135deg, transparent 0 48%, rgba(0, 0, 0, 0.035) 48% 52%, transparent 52%),
+    #eef0f3;
 }
-.chip-avatar img {
+.person-photo img {
   width: 100%;
   height: 100%;
+  display: block;
   object-fit: cover;
+  transition: transform var(--d3) var(--fluent-ease);
 }
-.chip-info {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+.person-card:hover .person-photo img {
+  transform: scale(1.035);
 }
-.chip-name {
-  font-size: 13.5px;
+.person-photo span {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: #8b919d;
+  font-size: 24px;
   font-weight: 600;
-  color: var(--text-strong);
 }
-.chip-char {
+.person-body {
+  padding: 8px 9px 9px;
+}
+.person-name {
+  overflow: hidden;
+  color: var(--text-strong);
   font-size: 12px;
-  color: #8a909c;
+  font-weight: 650;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.person-character {
+  display: -webkit-box;
+  margin-top: 2px;
+  overflow: hidden;
+  color: #7b818c;
+  font-size: 10.5px;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.person-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 6px;
+}
+.person-tags span {
+  max-width: 100%;
+  padding: 1px 5px;
+  overflow: hidden;
+  border-radius: 5px;
+  color: #68707d;
+  background: rgba(17, 17, 17, 0.05);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-check {
+  position: absolute;
+  z-index: 3;
+  top: 7px;
+  left: 7px;
+  padding: 3px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+}
+.person-remove {
+  position: absolute !important;
+  z-index: 2;
+  top: 7px;
+  right: 7px;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px !important;
+  color: #fff !important;
+  background: rgba(20, 22, 27, 0.62) !important;
+  backdrop-filter: blur(8px);
+  opacity: 0;
+  transform: translateY(-3px);
+  transition:
+    opacity var(--d1) var(--fluent-ease),
+    transform var(--d1) var(--fluent-ease);
+}
+.person-card:hover .person-remove,
+.person-remove:focus-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+@media (max-width: 680px) {
+  .people-masonry {
+    column-width: 104px;
+    column-count: 4;
+    column-gap: 7px;
+  }
+  .person-card {
+    margin-bottom: 7px;
+  }
 }
 .picker {
   width: 460px;

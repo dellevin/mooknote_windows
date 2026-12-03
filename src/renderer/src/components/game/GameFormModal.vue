@@ -15,9 +15,11 @@ import {
   NRate,
   useMessage
 } from 'naive-ui'
-import type { GameInput, GameStatus } from '@shared/types'
+import type { Game, GameInput, GameStatus } from '@shared/types'
 import { GAME_STATUS_LABELS, GAME_CATEGORY_LABELS } from '@shared/types'
 import { toImgUrl, isoToTs, tsToIso, plain } from '@/utils/image'
+import { findExistingByTitle } from '@/components/search/importHelper'
+import DuplicateChoiceDialog from '@/components/search/DuplicateChoiceDialog.vue'
 import TagPickField from '@/components/form/TagPickField.vue'
 
 const props = defineProps<{ show: boolean; editId?: string | null }>()
@@ -29,6 +31,7 @@ const emit = defineEmits<{
 const message = useMessage()
 const saving = ref(false)
 const picking = ref(false)
+const duplicateDialog = ref<InstanceType<typeof DuplicateChoiceDialog> | null>(null)
 
 interface FormState {
   id: string
@@ -154,37 +157,55 @@ function close(): void {
 }
 
 async function save(): Promise<void> {
-  if (!form.title.trim()) {
-    message.warning('请填写游戏名称')
+  if (!form.title.trim() || saving.value) {
+    if (!form.title.trim()) message.warning('请填写游戏名称')
     return
   }
   saving.value = true
   try {
+    let overwriteTarget: Game | null = null
+    if (!props.editId) {
+      const existing = await findExistingByTitle('game', form.title)
+      if (existing) {
+        const action = await duplicateDialog.value?.confirm('游戏', existing.title)
+        if (!action) return
+        if (action === 'overwrite') overwriteTarget = existing
+      }
+    }
+
     const payload: GameInput = {
-      id: form.id,
+      id: overwriteTarget?.id ?? form.id,
       title: form.title.trim(),
-      coverPath: form.coverPath,
+      coverPath: form.coverPath ?? overwriteTarget?.coverPath ?? null,
       rating: form.rating,
       status: form.status,
       category: form.category,
       platforms: form.platforms,
       versions: form.versions,
       genres: form.genres,
-      playTimeHours: form.playTimeHours || 0,
-      playTimeMinutes: form.playTimeMinutes || 0,
-      playCount: form.playCount || 0,
+      playTimeHours: (overwriteTarget?.playTimeHours ?? form.playTimeHours) || 0,
+      playTimeMinutes: (overwriteTarget?.playTimeMinutes ?? form.playTimeMinutes) || 0,
+      playCount: (overwriteTarget?.playCount ?? form.playCount) || 0,
       developer: form.developer,
       releaseDate: tsToIso(form.releaseTs),
-      purchasePlatforms: form.purchasePlatforms,
-      purchaseDate: tsToIso(form.purchaseTs),
-      purchasePrice: form.purchasePrice.trim() || null,
+      purchasePlatforms: overwriteTarget?.purchasePlatforms ?? form.purchasePlatforms,
+      purchaseDate: overwriteTarget?.purchaseDate ?? tsToIso(form.purchaseTs),
+      purchasePrice: (overwriteTarget?.purchasePrice ?? form.purchasePrice.trim()) || null,
       summary: form.summary.trim() || null,
-      coverOffset: form.coverOffset
+      coverOffset: form.coverPath
+        ? form.coverOffset
+        : (overwriteTarget?.coverOffset ?? form.coverOffset)
     }
     const body = plain(payload)
-    if (props.editId) await window.mook.game.update(body)
+    if (props.editId || overwriteTarget) await window.mook.game.update(body)
     else await window.mook.game.create(body)
-    message.success(props.editId ? '已保存修改' : '已添加')
+    message.success(
+      props.editId
+        ? '已保存修改'
+        : overwriteTarget
+          ? `已覆盖「${payload.title}」`
+          : '已添加'
+    )
     emit('saved')
     close()
   } catch (e) {
@@ -384,6 +405,7 @@ defineExpose({ hydrate })
       </template>
     </NCard>
   </NModal>
+  <DuplicateChoiceDialog ref="duplicateDialog" />
 </template>
 
 <style scoped>
