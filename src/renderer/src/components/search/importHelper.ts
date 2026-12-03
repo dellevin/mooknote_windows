@@ -1,6 +1,9 @@
 import type {
+  Movie,
   MovieInput,
+  Book,
   BookInput,
+  Game,
   GameInput,
   TmdbDetail,
   BgmDetail,
@@ -30,9 +33,27 @@ function infobox(d: BgmDetail, key: string): string {
   return d.infobox.find((e) => e.key === key)?.value ?? ''
 }
 
-// 本地去重比对：去空白 + 小写
+// 与手机端一致：去除首尾空白后忽略大小写比对同名。
 export function normalizeTitle(s: string): string {
-  return s.replace(/\s+/g, '').toLowerCase()
+  return s.trim().toLowerCase()
+}
+
+export function findExistingByTitle(kind: 'movie', title: string): Promise<Movie | null>
+export function findExistingByTitle(kind: 'book', title: string): Promise<Book | null>
+export function findExistingByTitle(kind: 'game', title: string): Promise<Game | null>
+export async function findExistingByTitle(
+  kind: 'movie' | 'book' | 'game',
+  title: string
+): Promise<Movie | Book | Game | null> {
+  const keyword = title.trim()
+  const items =
+    kind === 'movie'
+      ? await window.mook.movie.list({ keyword })
+      : kind === 'book'
+        ? await window.mook.book.list({ keyword })
+        : await window.mook.game.list({ keyword })
+  const normalized = normalizeTitle(title)
+  return items.find((item) => !item.isDeleted && normalizeTitle(item.title) === normalized) ?? null
 }
 
 // ── 增强搜索 VIP（CMS vod / mk_book）-> Movie / Book ──

@@ -14,9 +14,16 @@ import {
 import TmdbPanel from '@/components/search/TmdbPanel.vue'
 import BgmPanel from '@/components/search/BgmPanel.vue'
 import DoubanPanel from '@/components/search/DoubanPanel.vue'
-import { vipToMovie, vipToBook, normalizeTitle } from '@/components/search/importHelper'
+import SearchDetailCard from '@/components/search/SearchDetailCard.vue'
+import DuplicateChoiceDialog from '@/components/search/DuplicateChoiceDialog.vue'
+import {
+  vipToMovie,
+  vipToBook,
+  normalizeTitle,
+  findExistingByTitle
+} from '@/components/search/importHelper'
 import { MOVIE_STATUS_LABELS, BOOK_STATUS_LABELS } from '@shared/types'
-import type { MovieInput, BookInput } from '@shared/types'
+import type { Movie, MovieInput, Book, BookInput } from '@shared/types'
 import MovieDetailModal from '@/components/MovieDetailModal.vue'
 import BookDetailModal from '@/components/book/BookDetailModal.vue'
 import GameDetailModal from '@/components/game/GameDetailModal.vue'
@@ -263,6 +270,7 @@ const vipDetail = ref<VipItem | null>(null)
 const vipChoosing = ref(false)
 const adding = ref(false)
 const addStatus = ref<MovieInput['status'] | BookInput['status'] | null>(null)
+const duplicateDialog = ref<InstanceType<typeof DuplicateChoiceDialog> | null>(null)
 
 function clickVip(r: VipItem): void {
   vipDetail.value = r
@@ -284,39 +292,110 @@ function stripHtml(s: string): string {
 function vipSummary(): string {
   return stripHtml(vRaw('vod_content') || vRaw('vod_blurb') || vRaw('intro') || vRaw('summary'))
 }
-function vipPeople(label: string): string {
-  return vRaw(label)
+function vipTags(): string[] {
+  const raw = vipKind.value === 'movie' ? vRaw('vod_class') : vRaw('sortname')
+  return raw.split(/[,，/、]/).map((item) => item.trim()).filter(Boolean).slice(0, 8)
+}
+function vipDetailRows(): { label: string; value: string }[] {
+  const rows = vipKind.value === 'movie'
+    ? [
+        { label: '导演', value: vRaw('vod_director') },
+        { label: '主演', value: vRaw('vod_actor') },
+        { label: '地区', value: vRaw('vod_area') },
+        { label: '语言', value: vRaw('vod_lang') },
+        { label: '上映', value: vRaw('vod_pubdate') || vRaw('vod_year') },
+        { label: '片长', value: vRaw('vod_duration') },
+        { label: '备注', value: vRaw('vod_remarks') }
+      ]
+    : [
+        { label: '作者', value: vRaw('author') },
+        { label: '出版社', value: vRaw('press') },
+        { label: '出版年', value: vRaw('publishedDate') },
+        { label: 'ISBN', value: vRaw('isbn') },
+        { label: '来源', value: vRaw('source') }
+      ]
+  return rows.filter((row) => row.value.trim())
 }
 
 async function addVip(status: MovieInput['status'] | BookInput['status']): Promise<void> {
   const r = vipDetail.value
-  if (!r) return
+  if (!r || adding.value) return
+  const matched =
+    vipKind.value === 'movie'
+      ? await findExistingByTitle('movie', r.title)
+      : await findExistingByTitle('book', r.title)
+  let overwrite = false
+  if (matched) {
+    const action = await duplicateDialog.value?.confirm(
+      vipKind.value === 'movie' ? '影视' : '书籍',
+      matched.title
+    )
+    if (!action) return
+    overwrite = action === 'overwrite'
+  }
+
   adding.value = true
   addStatus.value = status
   try {
     if (vipKind.value === 'movie') {
-      const id = await window.mook.movie.newId()
-      const input = vipToMovie(r.raw, id, status as MovieInput['status'])
+      const old = matched as Movie | null
+      const id = overwrite ? old!.id : await window.mook.movie.newId()
+      const incoming = vipToMovie(r.raw, id, status as MovieInput['status'])
       if (r.cover) {
-        const local = await window.mook.search.downloadImage(r.cover, 'vip', 'movies', id)
-        input.posterPath = local
+        incoming.posterPath = await window.mook.search.downloadImage(r.cover, 'vip', 'movies', id)
       }
-      await window.mook.movie.create(JSON.parse(JSON.stringify(input)) as MovieInput)
-      message.success(`已添加到「${MOVIE_STATUS_LABELS[status as MovieInput['status']]}」`)
+      if (overwrite) {
+        const input: MovieInput = {
+          ...incoming,
+          posterPath: incoming.posterPath ?? old!.posterPath,
+          writers: old!.writers,
+          alternateTitles: old!.alternateTitles,
+          category: old!.category,
+          watchDate: old!.watchDate,
+          watchCount: old!.watchCount,
+          duration: old!.duration,
+          coverOffset: old!.coverOffset
+        }
+        await window.mook.movie.update(JSON.parse(JSON.stringify(input)) as MovieInput)
+        message.success(`已更新「${input.title}」`)
+      } else {
+        await window.mook.movie.create(JSON.parse(JSON.stringify(incoming)) as MovieInput)
+        message.success(`已添加到「${MOVIE_STATUS_LABELS[status as MovieInput['status']]}」`)
+      }
     } else {
-      const id = await window.mook.book.newId()
-      const input = vipToBook(r.raw, id, status as BookInput['status'])
+      const old = matched as Book | null
+      const id = overwrite ? old!.id : await window.mook.book.newId()
+      const incoming = vipToBook(r.raw, id, status as BookInput['status'])
       if (r.cover) {
-        const local = await window.mook.search.downloadImage(r.cover, 'vip', 'books', id)
-        input.coverPath = local
+        incoming.coverPath = await window.mook.search.downloadImage(r.cover, 'vip', 'books', id)
       }
-      await window.mook.book.create(JSON.parse(JSON.stringify(input)) as BookInput)
-      message.success(`已添加到「${BOOK_STATUS_LABELS[status as BookInput['status']]}」`)
+      if (overwrite) {
+        const input: BookInput = {
+          ...incoming,
+          coverPath: incoming.coverPath ?? old!.coverPath,
+          translators: old!.translators,
+          alternateTitles: old!.alternateTitles,
+          publisher: old!.publisher,
+          rating: old!.rating,
+          isbn: old!.isbn,
+          publishDate: old!.publishDate,
+          startDate: old!.startDate,
+          finishDate: old!.finishDate,
+          readCount: old!.readCount,
+          readDuration: old!.readDuration,
+          coverOffset: old!.coverOffset
+        }
+        await window.mook.book.update(JSON.parse(JSON.stringify(input)) as BookInput)
+        message.success(`已更新「${input.title}」`)
+      } else {
+        await window.mook.book.create(JSON.parse(JSON.stringify(incoming)) as BookInput)
+        message.success(`已添加到「${BOOK_STATUS_LABELS[status as BookInput['status']]}」`)
+      }
     }
     vipChoosing.value = false
     await refreshVipExisting(vipKeyword.value.trim(), vipResults.value)
   } catch (e) {
-    message.error('添加失败：' + String(e))
+    message.error((overwrite ? '覆盖' : '添加') + '失败：' + String(e))
   } finally {
     adding.value = false
     addStatus.value = null
@@ -567,51 +646,62 @@ watch(show, (visible) => {
     @update:show="(v: boolean) => (vipDetailShow = v)"
     :auto-focus="false"
   >
-    <div class="vip-detail" v-if="vipDetail">
-      <div class="vd-head">
-        <img v-if="vipDetail.cover" :src="remoteImg(vipDetail.cover, 'vip')" referrerpolicy="no-referrer" class="vd-poster" />
-        <div v-else class="vd-poster vd-fallback">🔍</div>
-        <div class="vd-info">
-          <h3>{{ vipDetail.title }}</h3>
-          <div class="vd-orig" v-if="vipDetail.subtitle">{{ vipDetail.subtitle }}</div>
-          <div class="vd-extra" v-if="vipDetail.extra">{{ vipDetail.extra }}</div>
-          <div class="vd-people" v-if="vipKind === 'movie' && vipPeople('vod_actor')">
-            <label>主演：</label>{{ vipPeople('vod_actor') }}
-          </div>
-          <div class="vd-people" v-if="vipKind === 'book' && vipPeople('author')">
-            <label>作者：</label>{{ vipPeople('author') }}
-          </div>
-          <div class="vd-people" v-if="vipKind === 'book' && vRaw('isbn')">
-            <label>ISBN：</label>{{ vRaw('isbn') }}
+    <SearchDetailCard
+      v-if="vipDetail"
+      source="增强搜索"
+      :type="vipKind === 'movie' ? '影视' : '书籍'"
+      :title="vipDetail.title"
+      :subtitle="vipDetail.subtitle || vipDetail.extra"
+      :summary="vipSummary()"
+      :has-metadata="vipDetailRows().length > 0"
+      @close="vipDetailShow = false"
+    >
+      <template #cover>
+        <img
+          v-if="vipDetail.cover"
+          :src="remoteImg(vipDetail.cover, 'vip')"
+          :alt="vipDetail.title"
+          referrerpolicy="no-referrer"
+        />
+        <div v-else class="detail-cover-fallback">{{ vipKind === 'movie' ? '影' : '书' }}</div>
+      </template>
+      <template #badges>
+        <NTag v-if="vipDetail.extra" size="small" :bordered="false">{{ vipDetail.extra }}</NTag>
+        <NTag v-for="tag in vipTags()" :key="tag" size="small" :bordered="false">{{ tag }}</NTag>
+      </template>
+      <template v-if="vRaw('vod_score')" #rating>
+        <div class="vip-score"><strong>{{ vRaw('vod_score') }}</strong><span>/ 10</span></div>
+      </template>
+      <template #metadata>
+        <p v-for="row in vipDetailRows()" :key="row.label"><label>{{ row.label }}</label>{{ row.value }}</p>
+      </template>
+      <template #footer>
+        <div class="action-content">
+          <span class="action-note">
+            <i v-if="vipExisting[vipDetail.id]" class="duplicate-dot" />
+            {{ vipExisting[vipDetail.id] ? `本地已有同名${vipKind === 'movie' ? '影视' : '书籍'}，添加时可选择覆盖或新增` : '选择状态后添加到本地库' }}
+          </span>
+          <div class="action-buttons">
+            <template v-if="vipChoosing">
+              <template v-if="vipKind === 'movie'">
+                <NButton size="small" :loading="addStatus === 'want_to_watch'" @click="addVip('want_to_watch')">想看</NButton>
+                <NButton size="small" :loading="addStatus === 'watching'" @click="addVip('watching')">在看</NButton>
+                <NButton size="small" :loading="addStatus === 'watched'" @click="addVip('watched')">已看</NButton>
+              </template>
+              <template v-else>
+                <NButton size="small" :loading="addStatus === 'want_to_read'" @click="addVip('want_to_read')">想读</NButton>
+                <NButton size="small" :loading="addStatus === 'reading'" @click="addVip('reading')">在读</NButton>
+                <NButton size="small" :loading="addStatus === 'read'" @click="addVip('read')">读过</NButton>
+              </template>
+              <NButton size="small" :disabled="adding" @click="vipChoosing = false">取消</NButton>
+            </template>
+            <NButton v-else size="small" type="primary" @click="vipChoosing = true">添加到本地库</NButton>
           </div>
         </div>
-      </div>
-
-      <p class="vd-overview">{{ vipSummary() || '暂无简介' }}</p>
-
-      <div class="vd-foot">
-        <span v-if="vipExisting[vipDetail.id]" class="collected">已收藏该条目</span>
-        <div v-else class="vd-add">
-          <template v-if="vipChoosing">
-            <template v-if="vipKind === 'movie'">
-              <NButton size="small" :loading="addStatus === 'want_to_watch'" @click="addVip('want_to_watch')">想看</NButton>
-              <NButton size="small" :loading="addStatus === 'watching'" @click="addVip('watching')">在看</NButton>
-              <NButton size="small" :loading="addStatus === 'watched'" @click="addVip('watched')">已看</NButton>
-            </template>
-            <template v-else>
-              <NButton size="small" :loading="addStatus === 'want_to_read'" @click="addVip('want_to_read')">想读</NButton>
-              <NButton size="small" :loading="addStatus === 'reading'" @click="addVip('reading')">在读</NButton>
-              <NButton size="small" :loading="addStatus === 'read'" @click="addVip('read')">读过</NButton>
-            </template>
-            <NButton size="small" :disabled="adding" @click="vipChoosing = false">取消</NButton>
-          </template>
-          <NButton v-else size="small" type="primary" @click="vipChoosing = true">
-            添加到本地库
-          </NButton>
-        </div>
-      </div>
-    </div>
+      </template>
+    </SearchDetailCard>
   </NModal>
+  <DuplicateChoiceDialog ref="duplicateDialog" />
 
   <!-- 本地搜索结果详情：影视/书籍/游戏/人物 -->
   <MovieDetailModal
@@ -916,81 +1006,26 @@ watch(show, (visible) => {
   background: rgba(31, 35, 41, 0.72);
   backdrop-filter: blur(6px);
 }
-.vip-detail {
-  width: 720px;
-  max-width: 94vw;
-  max-height: 86vh;
-  overflow-y: auto;
-  background: var(--surface);
-  border-radius: 14px;
-  padding: 20px 24px;
+.detail-cover-fallback {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  color: #a4aab4;
+  font-size: 38px;
+  font-weight: 600;
+  background: linear-gradient(145deg, #f4f5f7, #e8eaf0);
 }
-.vd-head {
+.vip-score {
   display: flex;
-  gap: 18px;
+  align-items: baseline;
+  gap: 5px;
+  color: var(--text-dim);
+  font-size: 12px;
 }
-.vd-poster {
-  width: 150px;
-  border-radius: 10px;
-  flex-shrink: 0;
-}
-.vd-fallback {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 40px;
-  aspect-ratio: 2 / 3;
-  height: auto;
-  background: #f2f3f7;
-}
-.vd-info h3 {
-  font-size: 19px;
-  margin-bottom: 4px;
-}
-.vd-orig {
-  font-size: 13px;
-  color: #5b616c;
-  margin-bottom: 6px;
-}
-.vd-extra {
-  font-size: 12.5px;
-  color: #9aa0ac;
-  margin-bottom: 8px;
-}
-.vd-people {
-  margin-top: 6px;
-  font-size: 13.5px;
-  color: #3f444d;
-  line-height: 1.7;
-}
-.vd-people label {
-  color: #9aa0ac;
-}
-.vd-overview {
-  margin-top: 12px;
-  font-size: 14px;
-  line-height: 1.8;
-  color: #3f444d;
-  white-space: pre-wrap;
-}
-.vd-foot {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid #f2f3f6;
-}
-.collected {
-  font-size: 13px;
-  color: #9aa0ac;
-}
-.vd-add {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+.vip-score strong {
+  color: var(--text-strong);
+  font-size: 18px;
 }
 .fallback {
   width: 100%;

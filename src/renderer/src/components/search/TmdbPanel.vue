@@ -6,14 +6,19 @@ import {
   NSpin,
   NEmpty,
   NModal,
-  NSpace,
   NTag,
   NRate,
   useMessage
 } from 'naive-ui'
-import type { TmdbSearchItem, TmdbDetail, MovieInput } from '@shared/types'
+import type { Movie, TmdbSearchItem, TmdbDetail, MovieInput } from '@shared/types'
 import { MOVIE_STATUS_LABELS } from '@shared/types'
-import { tmdbToMovie, normalizeTitle } from './importHelper'
+import {
+  tmdbToMovie,
+  normalizeTitle,
+  findExistingByTitle
+} from './importHelper'
+import SearchDetailCard from './SearchDetailCard.vue'
+import DuplicateChoiceDialog from './DuplicateChoiceDialog.vue'
 import { formatDate, remoteImg } from '@/utils/image'
 
 const emit = defineEmits<{ (e: 'imported', kind: 'movie'): void }>()
@@ -33,7 +38,8 @@ const detailLoading = ref(false)
 const importing = ref(false)
 const importStatus = ref<MovieInput['status'] | null>(null)
 const choosing = ref(false)
-// 已在本地库的标题（归一化后），用于去重提示
+const duplicateDialog = ref<InstanceType<typeof DuplicateChoiceDialog> | null>(null)
+// 已在本地库的标题（归一化后），用于同名提示，不阻止继续添加
 const existing = ref<Set<string>>(new Set())
 
 function titleExists(t: string): boolean {
@@ -84,33 +90,54 @@ async function openDetail(item: TmdbSearchItem): Promise<void> {
 }
 
 async function addMovie(status: MovieInput['status']): Promise<void> {
-  if (!detail.value) return
-  if (titleExists(detail.value.title)) {
-    message.warning('本地库已有同名影视')
-    return
+  if (!detail.value || importing.value) return
+  const current = detail.value
+  const matched = await findExistingByTitle('movie', current.title)
+  let overwrite = false
+  if (matched) {
+    const action = await duplicateDialog.value?.confirm('影视', matched.title)
+    if (!action) return
+    overwrite = action === 'overwrite'
   }
+
   importing.value = true
   importStatus.value = status
   try {
-    const id = await window.mook.movie.newId()
-    const input = tmdbToMovie(detail.value, id, status)
-    if (detail.value.posterUrl) {
+    const id = overwrite ? matched!.id : await window.mook.movie.newId()
+    const incoming = tmdbToMovie(current, id, status)
+    if (current.posterUrl) {
       const local = await window.mook.search.downloadImage(
-        detail.value.posterUrl,
+        current.posterUrl,
         'tmdb',
         'movies',
         id
       )
-      input.posterPath = local
+      incoming.posterPath = local
     }
-    await window.mook.movie.create(JSON.parse(JSON.stringify(input)) as MovieInput)
-    message.success(`已添加到「${MOVIE_STATUS_LABELS[status]}」`)
-    existing.value = new Set([...existing.value, normalizeTitle(detail.value.title)])
+
+    if (overwrite) {
+      const old = matched as Movie
+      const input: MovieInput = {
+        ...incoming,
+        posterPath: incoming.posterPath ?? old.posterPath,
+        writers: old.writers,
+        watchDate: old.watchDate,
+        watchCount: old.watchCount,
+        coverOffset: old.coverOffset
+      }
+      await window.mook.movie.update(JSON.parse(JSON.stringify(input)) as MovieInput)
+      message.success(`已更新「${input.title}」`)
+    } else {
+      await window.mook.movie.create(JSON.parse(JSON.stringify(incoming)) as MovieInput)
+      message.success(`已添加到「${MOVIE_STATUS_LABELS[status]}」`)
+    }
+
+    existing.value = new Set([...existing.value, normalizeTitle(current.title)])
     choosing.value = false
     detailShow.value = false
     emit('imported', 'movie')
   } catch (e) {
-    message.error('添加失败：' + String(e))
+    message.error((overwrite ? '覆盖' : '添加') + '失败：' + String(e))
   } finally {
     importing.value = false
     importStatus.value = null
@@ -180,66 +207,59 @@ async function addMovie(status: MovieInput['status']): Promise<void> {
       @update:show="(v: boolean) => (detailShow = v)"
       :auto-focus="false"
     >
-      <div class="detail" v-if="detail">
-        <div class="d-head">
-          <img v-if="detail.posterUrl" :src="remoteImg(detail.posterUrl, 'tmdb')" class="d-poster" />
-          <div class="d-info">
-            <h3>{{ detail.title }}</h3>
-            <div class="d-orig" v-if="detail.originalTitle !== detail.title">
-              {{ detail.originalTitle }}
-            </div>
-            <NSpace :size="6" class="d-tags">
-              <NTag size="small" :bordered="false">
-                {{ detail.mediaType === 'movie' ? '电影' : '剧集' }}
-              </NTag>
-              <NTag v-if="detail.date" size="small" :bordered="false">
-                {{ formatDate(detail.date) }}
-              </NTag>
-              <NTag v-if="detail.runtime" size="small" :bordered="false">
-                {{ detail.runtime }} 分钟
-              </NTag>
-              <NTag v-for="g in detail.genres" :key="g" size="small" :bordered="false">
-                {{ g }}
-              </NTag>
-            </NSpace>
-            <div v-if="detail.rating" class="d-rate">
-              <NRate :value="detail.rating / 2" readonly allow-half size="small" />
-              <span>{{ detail.rating }} / 10</span>
-            </div>
+      <SearchDetailCard
+        v-if="detail"
+        source="TMDB"
+        :type="detail.mediaType === 'movie' ? '电影' : '剧集'"
+        :title="detail.title"
+        :subtitle="detail.originalTitle !== detail.title ? detail.originalTitle : detail.tagline"
+        :summary="detail.overview"
+        :has-metadata="Boolean(detail.directors.length || detail.actors.length || detail.status)"
+        @close="detailShow = false"
+      >
+        <template #cover>
+          <img v-if="detail.posterUrl" :src="remoteImg(detail.posterUrl, 'tmdb')" :alt="detail.title" />
+          <div v-else class="detail-cover-fallback">影</div>
+        </template>
+        <template #badges>
+          <NTag v-if="detail.date" size="small" :bordered="false">{{ formatDate(detail.date) }}</NTag>
+          <NTag v-if="detail.runtime" size="small" :bordered="false">{{ detail.runtime }} 分钟</NTag>
+          <NTag v-for="genre in detail.genres" :key="genre" size="small" :bordered="false">{{ genre }}</NTag>
+        </template>
+        <template v-if="detail.rating" #rating>
+          <div class="rating-row">
+            <NRate :value="detail.rating / 2" readonly allow-half size="small" />
+            <strong>{{ detail.rating.toFixed(1) }}</strong><span>/ 10</span>
           </div>
-        </div>
-
-        <div class="d-people" v-if="detail.directors.length || detail.actors.length">
-          <p v-if="detail.directors.length"><label>导演：</label>{{ detail.directors.join('、') }}</p>
-          <p v-if="detail.actors.length"><label>主演：</label>{{ detail.actors.join('、') }}</p>
-        </div>
-        <p class="d-overview">{{ detail.overview || '暂无简介' }}</p>
-
-        <div class="d-foot">
-          <div class="foot-right">
-            <span v-if="titleExists(detail.title)" class="collected">已收藏该条目</span>
-            <template v-else>
+        </template>
+        <template #metadata>
+          <p v-if="detail.directors.length"><label>导演</label>{{ detail.directors.join(' / ') }}</p>
+          <p v-if="detail.actors.length"><label>主演</label>{{ detail.actors.join(' / ') }}</p>
+          <p v-if="detail.status"><label>状态</label>{{ detail.status }}</p>
+        </template>
+        <template #footer>
+          <div class="action-content">
+            <span class="action-note">
+              <i v-if="titleExists(detail.title)" class="duplicate-dot" />
+              {{ titleExists(detail.title) ? '本地已有同名影视，添加时可选择覆盖或新增' : '选择状态后添加到本地影视库' }}
+            </span>
+            <div class="action-buttons">
               <template v-if="choosing">
-                <NButton size="small" :loading="importStatus === 'want_to_watch'" @click="addMovie('want_to_watch')">
-                  想看
-                </NButton>
+                <NButton size="small" :loading="importStatus === 'want_to_watch'" @click="addMovie('want_to_watch')">想看</NButton>
                 <NButton size="small" :loading="importStatus === 'watching'" @click="addMovie('watching')">在看</NButton>
-                <NButton size="small" :loading="importStatus === 'watched'" @click="addMovie('watched')">
-                  已看
-                </NButton>
+                <NButton size="small" :loading="importStatus === 'watched'" @click="addMovie('watched')">已看</NButton>
                 <NButton size="small" :disabled="importing" @click="choosing = false">取消</NButton>
               </template>
-              <NButton v-else size="small" type="primary" @click="choosing = true">
-                添加到本地库
-              </NButton>
-            </template>
+              <NButton v-else size="small" type="primary" @click="choosing = true">添加到本地库</NButton>
+            </div>
           </div>
-        </div>
-      </div>
-      <div v-else-if="detailLoading" class="detail loading-box">
+        </template>
+      </SearchDetailCard>
+      <div v-else-if="detailLoading" class="detail-loading">
         <NSpin size="small" /> 加载中…
       </div>
     </NModal>
+    <DuplicateChoiceDialog ref="duplicateDialog" />
   </div>
 </template>
 
@@ -397,81 +417,39 @@ async function addMovie(status: MovieInput['status']): Promise<void> {
 .w80 {
   width: 80%;
 }
-.detail {
-  width: 720px;
-  max-width: 94vw;
-  max-height: 86vh;
-  overflow-y: auto;
-  background: var(--surface);
-  border-radius: 14px;
-  padding: 20px 24px;
-}
-.loading-box {
+.detail-loading {
   display: flex;
+  width: 360px;
+  max-width: 90vw;
+  min-height: 180px;
   align-items: center;
+  justify-content: center;
   gap: 10px;
-  color: #5b616c;
+  color: var(--text-dim);
+  background: var(--fluent-card);
+  border: 1px solid var(--fluent-stroke);
+  border-radius: 14px;
+  box-shadow: var(--fluent-shadow);
 }
-.d-head {
-  display: flex;
-  gap: 18px;
+.detail-cover-fallback {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  color: #a4aab4;
+  font-size: 38px;
+  font-weight: 600;
+  background: linear-gradient(145deg, #f4f5f7, #e8eaf0);
 }
-.d-poster {
-  width: 150px;
-  border-radius: 10px;
-  flex-shrink: 0;
-}
-.d-info h3 {
-  font-size: 19px;
-  margin-bottom: 4px;
-}
-.d-orig {
-  font-size: 13px;
-  color: #9aa0ac;
-  margin-bottom: 8px;
-}
-.d-rate {
+.rating-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-  font-size: 13px;
-  color: #5b616c;
+  gap: 7px;
+  color: var(--text-dim);
+  font-size: 12px;
 }
-.d-people {
-  margin-top: 14px;
-  font-size: 13.5px;
-  color: #3f444d;
-  line-height: 1.8;
-}
-.d-people label {
-  color: #9aa0ac;
-}
-.d-overview {
-  margin-top: 10px;
-  font-size: 14px;
-  line-height: 1.8;
-  color: #3f444d;
-  white-space: pre-wrap;
-}
-.d-foot {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid #f2f3f6;
-}
-.foot-right {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.collected {
-  font-size: 13px;
-  color: #9aa0ac;
-}
-.hint {
-  font-size: 12.5px;
-  color: #9aa0ac;
+.rating-row strong {
+  color: var(--text-strong);
+  font-size: 16px;
 }
 </style>

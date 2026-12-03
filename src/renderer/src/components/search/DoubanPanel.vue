@@ -6,15 +6,28 @@ import {
   NInput,
   NModal,
   NRate,
-  NSpace,
   NSpin,
   NTag,
   useMessage
 } from 'naive-ui'
-import type { BookInput, DoubanDetail, DoubanSearchItem, MovieInput } from '@shared/types'
+import type {
+  Book,
+  BookInput,
+  DoubanDetail,
+  DoubanSearchItem,
+  Movie,
+  MovieInput
+} from '@shared/types'
 import { BOOK_STATUS_LABELS, MOVIE_STATUS_LABELS } from '@shared/types'
-import { doubanToBook, doubanToMovie, normalizeTitle } from './importHelper'
+import {
+  doubanToBook,
+  doubanToMovie,
+  normalizeTitle,
+  findExistingByTitle
+} from './importHelper'
 import DoubanImage from './DoubanImage.vue'
+import SearchDetailCard from './SearchDetailCard.vue'
+import DuplicateChoiceDialog from './DuplicateChoiceDialog.vue'
 
 const message = useMessage()
 const keyword = ref('')
@@ -43,6 +56,7 @@ const detailLoading = ref(false)
 const detail = ref<DoubanDetail | null>(null)
 const selected = ref<DoubanSearchItem | null>(null)
 const choosing = ref(false)
+const duplicateDialog = ref<InstanceType<typeof DuplicateChoiceDialog> | null>(null)
 const importing = ref(false)
 const importStatus = ref<string | null>(null)
 const existing = ref<{ movie: Set<string>; book: Set<string> }>({
@@ -148,47 +162,94 @@ async function openDetail(item: DoubanSearchItem): Promise<void> {
 }
 
 async function addToLibrary(status: MovieInput['status'] | BookInput['status']): Promise<void> {
-  if (!detail.value || !selected.value) return
-  if (titleExists(selected.value)) {
-    message.warning('本地库已有同名条目')
-    return
+  if (!detail.value || !selected.value || importing.value) return
+  const current = detail.value
+  const kind = current.type === 'book' ? 'book' : 'movie'
+  const matched =
+    kind === 'book'
+      ? await findExistingByTitle('book', current.title)
+      : await findExistingByTitle('movie', current.title)
+  let overwrite = false
+  if (matched) {
+    const action = await duplicateDialog.value?.confirm(
+      kind === 'book' ? '书籍' : '影视',
+      matched.title
+    )
+    if (!action) return
+    overwrite = action === 'overwrite'
   }
+
   importing.value = true
   importStatus.value = status
   try {
-    if (detail.value.type === 'book') {
-      const id = await window.mook.book.newId()
-      const input = doubanToBook(detail.value, id, status as BookInput['status'])
-      if (detail.value.coverUrl) {
-        input.coverPath = await window.mook.search.downloadImage(
-          detail.value.coverUrl,
+    if (kind === 'book') {
+      const old = matched as Book | null
+      const id = overwrite ? old!.id : await window.mook.book.newId()
+      const incoming = doubanToBook(current, id, status as BookInput['status'])
+      if (current.coverUrl) {
+        incoming.coverPath = await window.mook.search.downloadImage(
+          current.coverUrl,
           'douban',
           'books',
           id
         )
       }
-      await window.mook.book.create(JSON.parse(JSON.stringify(input)) as BookInput)
-      existing.value.book.add(normalizeTitle(detail.value.title))
-      message.success(`已添加到「${BOOK_STATUS_LABELS[status as BookInput['status']]}」`)
+      if (overwrite) {
+        const input: BookInput = {
+          ...incoming,
+          coverPath: incoming.coverPath ?? old!.coverPath,
+          alternateTitles: old!.alternateTitles,
+          status: old!.status,
+          category: old!.category,
+          startDate: old!.startDate,
+          finishDate: old!.finishDate,
+          readCount: old!.readCount,
+          readDuration: old!.readDuration,
+          coverOffset: old!.coverOffset
+        }
+        await window.mook.book.update(JSON.parse(JSON.stringify(input)) as BookInput)
+        message.success(`已更新「${input.title}」`)
+      } else {
+        await window.mook.book.create(JSON.parse(JSON.stringify(incoming)) as BookInput)
+        message.success(`已添加到「${BOOK_STATUS_LABELS[status as BookInput['status']]}」`)
+      }
+      existing.value.book.add(normalizeTitle(current.title))
     } else {
-      const id = await window.mook.movie.newId()
-      const input = doubanToMovie(detail.value, id, status as MovieInput['status'])
-      if (detail.value.coverUrl) {
-        input.posterPath = await window.mook.search.downloadImage(
-          detail.value.coverUrl,
+      const old = matched as Movie | null
+      const id = overwrite ? old!.id : await window.mook.movie.newId()
+      const incoming = doubanToMovie(current, id, status as MovieInput['status'])
+      if (current.coverUrl) {
+        incoming.posterPath = await window.mook.search.downloadImage(
+          current.coverUrl,
           'douban',
           'movies',
           id
         )
       }
-      await window.mook.movie.create(JSON.parse(JSON.stringify(input)) as MovieInput)
-      existing.value.movie.add(normalizeTitle(detail.value.title))
-      message.success(`已添加到「${MOVIE_STATUS_LABELS[status as MovieInput['status']]}」`)
+      if (overwrite) {
+        const input: MovieInput = {
+          ...incoming,
+          posterPath: incoming.posterPath ?? old!.posterPath,
+          writers: old!.writers,
+          status: old!.status,
+          category: old!.category,
+          watchDate: old!.watchDate,
+          watchCount: old!.watchCount,
+          duration: old!.duration,
+          coverOffset: old!.coverOffset
+        }
+        await window.mook.movie.update(JSON.parse(JSON.stringify(input)) as MovieInput)
+        message.success(`已更新「${input.title}」`)
+      } else {
+        await window.mook.movie.create(JSON.parse(JSON.stringify(incoming)) as MovieInput)
+        message.success(`已添加到「${MOVIE_STATUS_LABELS[status as MovieInput['status']]}」`)
+      }
+      existing.value.movie.add(normalizeTitle(current.title))
     }
     choosing.value = false
     detailShow.value = false
   } catch (error) {
-    message.error('添加失败：' + String(error))
+    message.error((overwrite ? '覆盖' : '添加') + '失败：' + String(error))
   } finally {
     importing.value = false
     importStatus.value = null
@@ -281,53 +342,62 @@ function detailRows(): { label: string; value: string }[] {
     </template>
 
     <NModal :show="detailShow" :auto-focus="false" @update:show="(value: boolean) => (detailShow = value)">
-      <div v-if="detail" class="detail">
-        <div class="detail-head">
-          <div class="detail-cover">
-            <DoubanImage v-if="detail.coverUrl" :url="detail.coverUrl" :alt="detail.title">
-              <span>豆</span>
-            </DoubanImage>
-            <span v-else>豆</span>
+      <SearchDetailCard
+        v-if="detail"
+        source="豆瓣"
+        :type="detail.type === 'book' ? '书籍' : detail.type === 'tv' ? '电视剧' : '电影'"
+        :title="detail.title"
+        :subtitle="detail.originalTitle && detail.originalTitle !== detail.title ? detail.originalTitle : undefined"
+        :summary="detail.intro"
+        :has-metadata="detailRows().length > 0"
+        @close="detailShow = false"
+      >
+        <template #cover>
+          <DoubanImage v-if="detail.coverUrl" :url="detail.coverUrl" :alt="detail.title"><span>豆</span></DoubanImage>
+          <div v-else class="detail-cover-fallback">豆</div>
+        </template>
+        <template #badges>
+          <NTag v-if="detail.year" size="small" :bordered="false">{{ detail.year }}</NTag>
+          <NTag v-for="genre in detail.genres.slice(0, 8)" :key="genre" size="small" :bordered="false">{{ genre }}</NTag>
+        </template>
+        <template v-if="detail.rating" #rating>
+          <div class="rating-row">
+            <NRate :value="detail.rating / 2" readonly allow-half size="small" />
+            <strong>{{ detail.rating.toFixed(1) }}</strong><span>/ 10</span>
+            <span v-if="detail.ratingCount">· {{ detail.ratingCount }} 人评价</span>
           </div>
-          <div class="detail-info">
-            <h3>{{ detail.title }}</h3>
-            <div v-if="detail.originalTitle && detail.originalTitle !== detail.title" class="original-title">{{ detail.originalTitle }}</div>
-            <NSpace :size="6">
-              <NTag size="small" :bordered="false">{{ detail.type === 'book' ? '书籍' : detail.type === 'tv' ? '电视剧' : '电影' }}</NTag>
-              <NTag v-if="detail.year" size="small" :bordered="false">{{ detail.year }}</NTag>
-              <NTag v-for="genre in detail.genres.slice(0, 6)" :key="genre" size="small" :bordered="false">{{ genre }}</NTag>
-            </NSpace>
-            <div v-if="detail.rating" class="rating">
-              <NRate :value="detail.rating / 2" readonly allow-half size="small" />
-              <span>{{ detail.rating }} / 10</span>
-              <span v-if="detail.ratingCount">（{{ detail.ratingCount }} 人评价）</span>
+        </template>
+        <template #metadata>
+          <p v-for="row in detailRows()" :key="row.label"><label>{{ row.label }}</label>{{ row.value }}</p>
+        </template>
+        <template #footer>
+          <div class="action-content">
+            <span class="action-note">
+              <i v-if="selected && titleExists(selected)" class="duplicate-dot" />
+              {{ selected && titleExists(selected) ? `本地已有同名${detail.type === 'book' ? '书籍' : '影视'}，添加时可选择覆盖或新增` : '选择状态后添加到本地库' }}
+            </span>
+            <div class="action-buttons">
+              <template v-if="choosing">
+                <template v-if="detail.type === 'book'">
+                  <NButton size="small" :loading="importStatus === 'want_to_read'" @click="addToLibrary('want_to_read')">想读</NButton>
+                  <NButton size="small" :loading="importStatus === 'reading'" @click="addToLibrary('reading')">在读</NButton>
+                  <NButton size="small" :loading="importStatus === 'read'" @click="addToLibrary('read')">读过</NButton>
+                </template>
+                <template v-else>
+                  <NButton size="small" :loading="importStatus === 'want_to_watch'" @click="addToLibrary('want_to_watch')">想看</NButton>
+                  <NButton size="small" :loading="importStatus === 'watching'" @click="addToLibrary('watching')">在看</NButton>
+                  <NButton size="small" :loading="importStatus === 'watched'" @click="addToLibrary('watched')">已看</NButton>
+                </template>
+                <NButton size="small" :disabled="importing" @click="choosing = false">取消</NButton>
+              </template>
+              <NButton v-else size="small" type="primary" @click="choosing = true">添加到本地库</NButton>
             </div>
           </div>
-        </div>
-        <div v-if="detailRows().length" class="metadata">
-          <p v-for="row in detailRows()" :key="row.label"><label>{{ row.label }}：</label>{{ row.value }}</p>
-        </div>
-        <p class="overview">{{ detail.intro || '暂无简介' }}</p>
-        <div class="detail-foot">
-          <span v-if="selected && titleExists(selected)" class="collected">已收藏该条目</span>
-          <template v-else-if="choosing">
-            <template v-if="detail.type === 'book'">
-              <NButton size="small" :loading="importStatus === 'want_to_read'" @click="addToLibrary('want_to_read')">想读</NButton>
-              <NButton size="small" :loading="importStatus === 'reading'" @click="addToLibrary('reading')">在读</NButton>
-              <NButton size="small" :loading="importStatus === 'read'" @click="addToLibrary('read')">读过</NButton>
-            </template>
-            <template v-else>
-              <NButton size="small" :loading="importStatus === 'want_to_watch'" @click="addToLibrary('want_to_watch')">想看</NButton>
-              <NButton size="small" :loading="importStatus === 'watching'" @click="addToLibrary('watching')">在看</NButton>
-              <NButton size="small" :loading="importStatus === 'watched'" @click="addToLibrary('watched')">已看</NButton>
-            </template>
-            <NButton size="small" :disabled="importing" @click="choosing = false">取消</NButton>
-          </template>
-          <NButton v-else size="small" type="primary" @click="choosing = true">添加到本地库</NButton>
-        </div>
-      </div>
-      <div v-else-if="detailLoading" class="detail loading-box"><NSpin size="small" /> 加载中…</div>
+        </template>
+      </SearchDetailCard>
+      <div v-else-if="detailLoading" class="detail-loading"><NSpin size="small" /> 加载中…</div>
     </NModal>
+    <DuplicateChoiceDialog ref="duplicateDialog" />
   </div>
 </template>
 
@@ -416,36 +486,39 @@ function detailRows(): { label: string; value: string }[] {
 .row-meta { display: flex; gap: 10px; color: #9aa0ac; font-size: 11px; margin-top: 4px; }
 .in-lib { color: #8a909c; font-size: 11px; }
 .pager { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 14px; color: #5b616c; font-size: 12px; }
-.detail {
-  width: 720px;
-  max-width: 94vw;
-  max-height: 86vh;
-  overflow-y: auto;
-  padding: 20px 24px;
-  border-radius: 14px;
-  background: var(--surface);
-}
-.detail-head { display: flex; gap: 18px; }
-.detail-cover {
-  width: 150px;
-  height: 225px;
-  flex-shrink: 0;
-  overflow: hidden;
+.detail-loading {
   display: flex;
+  width: 360px;
+  max-width: 90vw;
+  min-height: 180px;
   align-items: center;
   justify-content: center;
-  border-radius: 10px;
-  color: #9aa0ac;
-  background: #eef0f4;
+  gap: 10px;
+  color: var(--text-dim);
+  background: var(--fluent-card);
+  border: 1px solid var(--fluent-stroke);
+  border-radius: 14px;
+  box-shadow: var(--fluent-shadow);
 }
-.detail-info { min-width: 0; }
-.detail-info h3 { margin: 0 0 5px; font-size: 19px; }
-.original-title { margin-bottom: 8px; color: #7a808a; font-size: 13px; }
-.rating { display: flex; align-items: center; gap: 7px; margin-top: 12px; color: #7a808a; font-size: 12px; }
-.metadata { margin-top: 16px; }
-.metadata p { margin: 6px 0; color: #3f444d; font-size: 13px; line-height: 1.5; }
-.metadata label { color: #9aa0ac; }
-.overview { margin-top: 14px; white-space: pre-wrap; color: #3f444d; font-size: 14px; line-height: 1.8; }
-.detail-foot { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 18px; padding-top: 14px; border-top: 1px solid #f2f3f6; }
-.collected { color: #9aa0ac; font-size: 13px; }
+.detail-cover-fallback {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  color: #a4aab4;
+  font-size: 38px;
+  font-weight: 600;
+  background: linear-gradient(145deg, #f4f5f7, #e8eaf0);
+}
+.rating-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.rating-row strong {
+  color: var(--text-strong);
+  font-size: 16px;
+}
 </style>

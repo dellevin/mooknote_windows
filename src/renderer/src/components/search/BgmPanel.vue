@@ -6,7 +6,6 @@ import {
   NSpin,
   NEmpty,
   NModal,
-  NSpace,
   NTag,
   NRate,
   useMessage
@@ -14,8 +13,11 @@ import {
 import type {
   BgmSearchItem,
   BgmDetail,
+  Movie,
   MovieInput,
+  Book,
   BookInput,
+  Game,
   GameInput
 } from '@shared/types'
 import {
@@ -23,7 +25,15 @@ import {
   BOOK_STATUS_LABELS,
   GAME_STATUS_LABELS
 } from '@shared/types'
-import { bgmToBook, bgmToGame, bgmToMovie, normalizeTitle } from './importHelper'
+import {
+  bgmToBook,
+  bgmToGame,
+  bgmToMovie,
+  normalizeTitle,
+  findExistingByTitle
+} from './importHelper'
+import SearchDetailCard from './SearchDetailCard.vue'
+import DuplicateChoiceDialog from './DuplicateChoiceDialog.vue'
 import { remoteImg } from '@/utils/image'
 
 const emit = defineEmits<{
@@ -46,7 +56,8 @@ const detailLoading = ref(false)
 const importing = ref(false)
 const importStatus = ref<string | null>(null)
 const choosing = ref(false)
-// 已在本地库的标题（归一化后）：分别记录三类，按条目 type 取对应集合
+const duplicateDialog = ref<InstanceType<typeof DuplicateChoiceDialog> | null>(null)
+// 已在本地库的标题（归一化后）：分别记录三类，仅用于同名提示
 const existing = ref<{ movie: Set<string>; book: Set<string>; game: Set<string> }>({
   movie: new Set(),
   book: new Set(),
@@ -129,58 +140,126 @@ async function importAs(
   target: 'book' | 'game' | 'movie',
   status: MovieInput['status'] | BookInput['status'] | GameInput['status']
 ): Promise<void> {
-  if (!detail.value) return
+  if (!detail.value || importing.value) return
   const d = detail.value
-  if (itemExists(d)) {
-    message.warning('本地库已有同名条目')
-    return
+  const matched =
+    target === 'book'
+      ? await findExistingByTitle('book', d.title)
+      : target === 'game'
+        ? await findExistingByTitle('game', d.title)
+        : await findExistingByTitle('movie', d.title)
+  let overwrite = false
+  if (matched) {
+    const label = target === 'book' ? '书籍' : target === 'game' ? '游戏' : '影视'
+    const action = await duplicateDialog.value?.confirm(label, matched.title)
+    if (!action) return
+    overwrite = action === 'overwrite'
   }
+
   importing.value = true
   importStatus.value = status
   try {
     if (target === 'book') {
-      const id = await window.mook.book.newId()
-      const input = bgmToBook(d, id, status as BookInput['status'])
+      const old = matched as Book | null
+      const id = overwrite ? old!.id : await window.mook.book.newId()
+      const incoming = bgmToBook(d, id, status as BookInput['status'])
       if (d.image) {
-        const local = await window.mook.search.downloadImage(d.image, 'bgm', 'books', id)
-        input.coverPath = local
+        incoming.coverPath = await window.mook.search.downloadImage(d.image, 'bgm', 'books', id)
       }
-      await window.mook.book.create(JSON.parse(JSON.stringify(input)) as BookInput)
-      message.success(`已添加到「${BOOK_STATUS_LABELS[status as BookInput['status']]}」`)
+      if (overwrite) {
+        const input: BookInput = {
+          ...incoming,
+          coverPath: incoming.coverPath ?? old!.coverPath,
+          translators: old!.translators,
+          category: old!.category,
+          startDate: old!.startDate,
+          finishDate: old!.finishDate,
+          readCount: old!.readCount,
+          readDuration: old!.readDuration,
+          coverOffset: old!.coverOffset
+        }
+        await window.mook.book.update(JSON.parse(JSON.stringify(input)) as BookInput)
+        message.success(`已更新「${input.title}」`)
+      } else {
+        await window.mook.book.create(JSON.parse(JSON.stringify(incoming)) as BookInput)
+        message.success(`已添加到「${BOOK_STATUS_LABELS[status as BookInput['status']]}」`)
+      }
       emit('imported', 'book')
     } else if (target === 'game') {
-      const id = await window.mook.game.newId()
-      const input = bgmToGame(d, id, status as GameInput['status'])
+      const old = matched as Game | null
+      const id = overwrite ? old!.id : await window.mook.game.newId()
+      const incoming = bgmToGame(d, id, status as GameInput['status'])
       if (d.image) {
-        const local = await window.mook.search.downloadImage(d.image, 'bgm', 'games', id)
-        input.coverPath = local
+        incoming.coverPath = await window.mook.search.downloadImage(d.image, 'bgm', 'games', id)
       }
-      await window.mook.game.create(JSON.parse(JSON.stringify(input)) as GameInput)
-      message.success(`已添加到「${GAME_STATUS_LABELS[status as GameInput['status']]}」`)
+      if (overwrite) {
+        const input: GameInput = {
+          ...incoming,
+          coverPath: incoming.coverPath ?? old!.coverPath,
+          category: old!.category,
+          versions: old!.versions,
+          playTimeHours: old!.playTimeHours,
+          playTimeMinutes: old!.playTimeMinutes,
+          playCount: old!.playCount,
+          purchasePlatforms: old!.purchasePlatforms,
+          purchaseDate: old!.purchaseDate,
+          purchasePrice: old!.purchasePrice,
+          coverOffset: old!.coverOffset
+        }
+        await window.mook.game.update(JSON.parse(JSON.stringify(input)) as GameInput)
+        message.success(`已更新「${input.title}」`)
+      } else {
+        await window.mook.game.create(JSON.parse(JSON.stringify(incoming)) as GameInput)
+        message.success(`已添加到「${GAME_STATUS_LABELS[status as GameInput['status']]}」`)
+      }
       emit('imported', 'game')
     } else {
-      const id = await window.mook.movie.newId()
-      const input = bgmToMovie(d, id, status as MovieInput['status'])
+      const old = matched as Movie | null
+      const id = overwrite ? old!.id : await window.mook.movie.newId()
+      const incoming = bgmToMovie(d, id, status as MovieInput['status'])
       if (d.image) {
-        const local = await window.mook.search.downloadImage(d.image, 'bgm', 'movies', id)
-        input.posterPath = local
+        incoming.posterPath = await window.mook.search.downloadImage(d.image, 'bgm', 'movies', id)
       }
-      await window.mook.movie.create(JSON.parse(JSON.stringify(input)) as MovieInput)
-      message.success(`已添加到「${MOVIE_STATUS_LABELS[status as MovieInput['status']]}」`)
+      if (overwrite) {
+        const input: MovieInput = {
+          ...incoming,
+          posterPath: incoming.posterPath ?? old!.posterPath,
+          writers: incoming.writers.length ? incoming.writers : old!.writers,
+          actors: incoming.actors.length ? incoming.actors : old!.actors,
+          watchDate: old!.watchDate,
+          watchCount: old!.watchCount,
+          duration: old!.duration,
+          coverOffset: old!.coverOffset
+        }
+        await window.mook.movie.update(JSON.parse(JSON.stringify(input)) as MovieInput)
+        message.success(`已更新「${input.title}」`)
+      } else {
+        await window.mook.movie.create(JSON.parse(JSON.stringify(incoming)) as MovieInput)
+        message.success(`已添加到「${MOVIE_STATUS_LABELS[status as MovieInput['status']]}」`)
+      }
       emit('imported', 'movie')
     }
-    // 同步去重集合，使「已收藏」立即生效
-    const bucket =
-      target === 'book' ? 'book' : target === 'game' ? 'game' : 'movie'
+
+    const bucket = target === 'book' ? 'book' : target === 'game' ? 'game' : 'movie'
     existing.value[bucket].add(normalizeTitle(d.title))
     choosing.value = false
     detailShow.value = false
   } catch (e) {
-    message.error('添加失败：' + String(e))
+    message.error((overwrite ? '覆盖' : '添加') + '失败：' + String(e))
   } finally {
     importing.value = false
     importStatus.value = null
   }
+}
+
+function detailRows(): { label: string; value: string }[] {
+  if (!detail.value) return []
+  const rows = detail.value.infobox
+    .filter((item) => item.value.trim())
+    .slice(0, 10)
+    .map((item) => ({ label: item.key, value: item.value }))
+  if (detail.value.totalEps > 0) rows.push({ label: '集数', value: String(detail.value.totalEps) })
+  return rows
 }
 </script>
 
@@ -250,89 +329,57 @@ async function importAs(
       @update:show="(v: boolean) => (detailShow = v)"
       :auto-focus="false"
     >
-      <div class="detail" v-if="detail">
-        <div class="d-head">
-          <img v-if="detail.image" :src="remoteImg(detail.image, 'bgm')" class="d-poster" />
-          <div class="d-info">
-            <h3>{{ detail.title }}</h3>
-            <div class="d-orig" v-if="detail.name && detail.name !== detail.title">
-              {{ detail.name }}
-            </div>
-            <NSpace :size="6" class="d-tags">
-              <NTag size="small" :bordered="false">{{ typeLabel(detail.type) }}</NTag>
-              <NTag v-if="detail.date" size="small" :bordered="false">{{ detail.date }}</NTag>
-              <NTag v-for="g in detail.tags.slice(0, 6)" :key="g" size="small" :bordered="false">
-                {{ g }}
-              </NTag>
-            </NSpace>
-            <div v-if="detail.rating" class="d-rate">
-              <NRate :value="detail.rating / 2" readonly allow-half size="small" />
-              <span>{{ detail.rating }} / 10</span>
-            </div>
+      <SearchDetailCard
+        v-if="detail"
+        source="Bangumi"
+        :type="typeLabel(detail.type)"
+        :title="detail.title"
+        :subtitle="detail.name && detail.name !== detail.title ? detail.name : undefined"
+        :summary="detail.summary"
+        :has-metadata="detailRows().length > 0"
+        @close="detailShow = false"
+      >
+        <template #cover>
+          <img v-if="detail.image" :src="remoteImg(detail.image, 'bgm')" :alt="detail.title" />
+          <div v-else class="detail-cover-fallback">番</div>
+        </template>
+        <template #badges>
+          <NTag v-if="detail.date" size="small" :bordered="false">{{ detail.date }}</NTag>
+          <NTag v-if="detail.totalEps" size="small" :bordered="false">{{ detail.totalEps }} 集</NTag>
+          <NTag v-for="tag in detail.tags.slice(0, 8)" :key="tag" size="small" :bordered="false">{{ tag }}</NTag>
+        </template>
+        <template v-if="detail.rating" #rating>
+          <div class="rating-row">
+            <NRate :value="detail.rating / 2" readonly allow-half size="small" />
+            <strong>{{ detail.rating.toFixed(1) }}</strong><span>/ 10</span>
           </div>
-        </div>
-
-        <p class="d-overview">{{ detail.summary || '暂无简介' }}</p>
-
-        <div class="d-foot">
-          <div class="foot-right">
-            <span v-if="itemExists(detail)" class="collected">已收藏该条目</span>
-            <template v-else>
+        </template>
+        <template #metadata>
+          <p v-for="row in detailRows()" :key="row.label"><label>{{ row.label }}</label>{{ row.value }}</p>
+        </template>
+        <template #footer>
+          <div class="action-content">
+            <span class="action-note">
+              <i v-if="itemExists(detail)" class="duplicate-dot" />
+              {{ itemExists(detail) ? `本地已有同名${typeLabel(detail.type)}，添加时可选择覆盖或新增` : '选择状态后添加到本地库' }}
+            </span>
+            <div class="action-buttons">
               <template v-if="choosing">
                 <template v-if="detail.type === 1">
-                  <NButton size="small" :loading="importStatus === 'want_to_read'" @click="importAs('book', 'want_to_read')">
-                    想读
-                  </NButton>
-                  <NButton size="small" :loading="importStatus === 'reading'" @click="importAs('book', 'reading')">
-                    在读
-                  </NButton>
-                  <NButton
-                    size="small"
-                    :loading="importStatus === 'read'"
-                    @click="importAs('book', 'read')"
-                  >
-                    读过
-                  </NButton>
+                  <NButton size="small" :loading="importStatus === 'want_to_read'" @click="importAs('book', 'want_to_read')">想读</NButton>
+                  <NButton size="small" :loading="importStatus === 'reading'" @click="importAs('book', 'reading')">在读</NButton>
+                  <NButton size="small" :loading="importStatus === 'read'" @click="importAs('book', 'read')">读过</NButton>
                 </template>
                 <template v-else-if="detail.type === 4">
-                  <NButton
-                    size="small"
-                    :loading="importStatus === 'want_to_play'"
-                    @click="importAs('game', 'want_to_play')"
-                  >
-                    想玩
-                  </NButton>
-                  <NButton size="small" :loading="importStatus === 'playing'" @click="importAs('game', 'playing')">
-                    在玩
-                  </NButton>
-                  <NButton
-                    size="small"
-                    :loading="importStatus === 'completed'"
-                    @click="importAs('game', 'completed')"
-                  >
-                    已通关
-                  </NButton>
+                  <NButton size="small" :loading="importStatus === 'want_to_play'" @click="importAs('game', 'want_to_play')">想玩</NButton>
+                  <NButton size="small" :loading="importStatus === 'playing'" @click="importAs('game', 'playing')">在玩</NButton>
+                  <NButton size="small" :loading="importStatus === 'completed'" @click="importAs('game', 'completed')">已通关</NButton>
                 </template>
                 <template v-else-if="detail.type === 2 || detail.type === 6">
-                  <NButton
-                    size="small"
-                    :loading="importStatus === 'want_to_watch'"
-                    @click="importAs('movie', 'want_to_watch')"
-                  >
-                    想看
-                  </NButton>
-                  <NButton size="small" :loading="importStatus === 'watching'" @click="importAs('movie', 'watching')">
-                    在看
-                  </NButton>
-                  <NButton
-                    size="small"
-                    :loading="importStatus === 'watched'"
-                    @click="importAs('movie', 'watched')"
-                  >
-                    已看
-                  </NButton>
+                  <NButton size="small" :loading="importStatus === 'want_to_watch'" @click="importAs('movie', 'want_to_watch')">想看</NButton>
+                  <NButton size="small" :loading="importStatus === 'watching'" @click="importAs('movie', 'watching')">在看</NButton>
+                  <NButton size="small" :loading="importStatus === 'watched'" @click="importAs('movie', 'watched')">已看</NButton>
                 </template>
-                <span v-else class="hint">该类型暂不支持导入</span>
                 <NButton size="small" :disabled="importing" @click="choosing = false">取消</NButton>
               </template>
               <NButton
@@ -341,17 +388,14 @@ async function importAs(
                 type="primary"
                 :disabled="![1, 2, 4, 6].includes(detail.type)"
                 @click="choosing = true"
-              >
-                添加到本地库
-              </NButton>
-            </template>
+              >添加到本地库</NButton>
+            </div>
           </div>
-        </div>
-      </div>
-      <div v-else-if="detailLoading" class="detail loading-box">
-        <NSpin size="small" /> 加载中…
-      </div>
+        </template>
+      </SearchDetailCard>
+      <div v-else-if="detailLoading" class="detail-loading"><NSpin size="small" /> 加载中…</div>
     </NModal>
+    <DuplicateChoiceDialog ref="duplicateDialog" />
   </div>
 </template>
 
@@ -509,72 +553,39 @@ async function importAs(
 .w80 {
   width: 80%;
 }
-.detail {
-  width: 720px;
-  max-width: 94vw;
-  max-height: 86vh;
-  overflow-y: auto;
-  background: var(--surface);
-  border-radius: 14px;
-  padding: 20px 24px;
-}
-.loading-box {
+.detail-loading {
   display: flex;
+  width: 360px;
+  max-width: 90vw;
+  min-height: 180px;
   align-items: center;
+  justify-content: center;
   gap: 10px;
-  color: #5b616c;
+  color: var(--text-dim);
+  background: var(--fluent-card);
+  border: 1px solid var(--fluent-stroke);
+  border-radius: 14px;
+  box-shadow: var(--fluent-shadow);
 }
-.d-head {
-  display: flex;
-  gap: 18px;
+.detail-cover-fallback {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  color: #a4aab4;
+  font-size: 38px;
+  font-weight: 600;
+  background: linear-gradient(145deg, #f4f5f7, #e8eaf0);
 }
-.d-poster {
-  width: 150px;
-  border-radius: 10px;
-  flex-shrink: 0;
-}
-.d-info h3 {
-  font-size: 19px;
-  margin-bottom: 4px;
-}
-.d-orig {
-  font-size: 13px;
-  color: #9aa0ac;
-  margin-bottom: 8px;
-}
-.d-rate {
+.rating-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-  font-size: 13px;
-  color: #5b616c;
+  gap: 7px;
+  color: var(--text-dim);
+  font-size: 12px;
 }
-.d-overview {
-  margin-top: 10px;
-  font-size: 14px;
-  line-height: 1.8;
-  color: #3f444d;
-  white-space: pre-wrap;
-}
-.d-foot {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid #f2f3f6;
-}
-.foot-right {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.collected {
-  font-size: 13px;
-  color: #9aa0ac;
-}
-.hint {
-  font-size: 12.5px;
-  color: #9aa0ac;
+.rating-row strong {
+  color: var(--text-strong);
+  font-size: 16px;
 }
 </style>
