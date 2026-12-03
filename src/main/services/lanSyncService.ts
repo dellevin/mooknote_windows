@@ -54,6 +54,23 @@ export interface LanStatus {
 type Peer = Omit<LanPeerInfo, 'paired' | 'conflict'>
 type SyncAction = 'none' | 'uploaded' | 'downloaded' | 'conflict'
 
+function directedBroadcastAddresses(): string[] {
+  const addresses = new Set(['255.255.255.255'])
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const info of list ?? []) {
+      if (info.family !== 'IPv4' || info.internal) continue
+      const address = info.address.split('.').map(Number)
+      const netmask = info.netmask.split('.').map(Number)
+      if (address.length !== 4 || netmask.length !== 4) continue
+      const broadcast = address.map((octet, index) => (octet | (~netmask[index] & 0xff)) & 0xff)
+      if (broadcast.some((octet, index) => octet !== address[index])) {
+        addresses.add(broadcast.join('.'))
+      }
+    }
+  }
+  return [...addresses]
+}
+
 function stringMap(key: string): Record<string, string> {
   const value = prefs.get<Record<string, unknown>>(key, {})
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
@@ -112,6 +129,7 @@ class LanSyncService {
   private timer: NodeJS.Timeout | null = null
   private syncTimer: NodeJS.Timeout | null = null
   private peers = new Map<string, Peer>()
+  private manualPeerIds = new Set<string>()
   private conflicts = new Set<string>()
   private tokens = stringMap(TOKENS_KEY)
   private baselines = stringMap(BASELINES_KEY)
@@ -127,7 +145,7 @@ class LanSyncService {
       deviceName: this.ensureDeviceName(),
       error: this.error,
       peers: [...this.peers.values()]
-        .filter((peer) => Date.now() - peer.lastSeen < 15000)
+        .filter((peer) => this.manualPeerIds.has(peer.id) || Date.now() - peer.lastSeen < 15000)
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((peer) => ({
           ...peer,
@@ -160,6 +178,51 @@ class LanSyncService {
     if (enabled) await this.start()
     else await this.stop()
     return this.getStatus()
+  }
+
+  refresh(): LanStatus {
+    this.announce(true)
+    return this.getStatus()
+  }
+
+  async addManualPeer(target: string): Promise<LanPeerInfo> {
+    const value = target.trim()
+    if (!value) throw new Error('请输入设备 IP 地址')
+
+    let url: URL
+    try {
+      url = new URL(value.includes('://') ? value : `http://${value}`)
+    } catch {
+      throw new Error('设备地址格式不正确')
+    }
+    if (url.protocol !== 'http:' || !url.hostname) throw new Error('设备地址格式不正确')
+
+    const port = url.port ? Number(url.port) : SYNC_PORT
+    const probe: Peer = {
+      id: '', name: '', platform: '', address: url.hostname, port, signature: '', lastSeen: Date.now()
+    }
+    const info = await this.requestJson(probe, 'GET', '/discover', false)
+    const id = String(info.id || '')
+    if (!id) throw new Error('对方不是可用的 MookNote 设备')
+    if (id === clientId()) throw new Error('不能添加本机')
+
+    const peer: Peer = {
+      id,
+      name: String(info.name || '未知设备'),
+      platform: String(info.platform || ''),
+      address: url.hostname,
+      port,
+      signature: String(info.signature || ''),
+      lastSeen: Date.now()
+    }
+    this.peers.set(id, peer)
+    this.manualPeerIds.add(id)
+    this.emitStatus()
+    return {
+      ...peer,
+      paired: !!this.tokens[id],
+      conflict: this.conflicts.has(id)
+    }
   }
 
   async start(): Promise<void> {
@@ -197,6 +260,7 @@ class LanSyncService {
     await new Promise<void>((resolve) => this.server?.close(() => resolve()) ?? resolve())
     this.server = null
     this.peers.clear()
+    this.manualPeerIds.clear()
     this.conflicts.clear()
     this.emitStatus()
   }
@@ -416,15 +480,22 @@ class LanSyncService {
     }
   }
 
-  private announce(): void {
+  private announce(requestResponse = false): void {
     if (!this.socket || !this.server) return
     const address = this.server.address()
     if (!address || typeof address === 'string') return
     const message = Buffer.from(JSON.stringify({
       type: 'mooknote-lan-v1', id: clientId(), name: this.ensureDeviceName(),
-      platform: 'windows', port: address.port, signature: signature()
+      platform: 'windows', port: address.port, signature: signature(),
+      refresh: requestResponse
     }))
-    this.socket.send(message, DISCOVERY_PORT, '255.255.255.255')
+    for (const target of directedBroadcastAddresses()) {
+      try {
+        this.socket.send(message, DISCOVERY_PORT, target, () => {})
+      } catch {
+        // 某个网卡在枚举后失效时继续尝试其他网卡
+      }
+    }
   }
 
   private handleAnnouncement(message: Buffer, address: string): void {
@@ -447,6 +518,7 @@ class LanSyncService {
         port: Number(data.port || 0), signature: String(data.signature || ''), lastSeen: Date.now()
       })
       this.emitStatus()
+      if (data.refresh === true) this.announce()
     } catch { /* ignore unrelated UDP traffic */ }
   }
 

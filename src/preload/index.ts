@@ -495,6 +495,9 @@ const api = {
     status: (): Promise<LanSyncStatus> => ipcRenderer.invoke('lan-sync:status'),
     setEnabled: (enabled: boolean): Promise<LanSyncStatus> =>
       ipcRenderer.invoke('lan-sync:set-enabled', enabled),
+    refresh: (): Promise<LanSyncStatus> => ipcRenderer.invoke('lan-sync:refresh'),
+    addManual: (target: string): Promise<LanPeerInfo> =>
+      ipcRenderer.invoke('lan-sync:add-manual', target),
     pair: (peerId: string): Promise<{ success: boolean; message: string }> =>
       ipcRenderer.invoke('lan-sync:pair', peerId),
     forget: (peerId: string): Promise<LanSyncStatus> =>

@@ -6,6 +6,10 @@ export function registerLanSyncIpc(): void {
   ipcMain.handle('lan-sync:set-enabled', (_event, enabled: boolean) =>
     lanSyncService.setEnabled(enabled)
   )
+  ipcMain.handle('lan-sync:refresh', () => lanSyncService.refresh())
+  ipcMain.handle('lan-sync:add-manual', (_event, target: string) =>
+    lanSyncService.addManualPeer(target)
+  )
   ipcMain.handle('lan-sync:pair', (_event, peerId: string) =>
     lanSyncService.pair(peerId)
   )

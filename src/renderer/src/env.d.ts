@@ -418,6 +418,8 @@ interface MookApi {
   lanSync: {
     status: () => Promise<LanSyncStatus>
     setEnabled: (enabled: boolean) => Promise<LanSyncStatus>
+    refresh: () => Promise<LanSyncStatus>
+    addManual: (target: string) => Promise<LanPeerInfo>
     pair: (peerId: string) => Promise<{ success: boolean; message: string }>
     forget: (peerId: string) => Promise<LanSyncStatus>
     sync: (peerId: string) => Promise<LanSyncOutcome>

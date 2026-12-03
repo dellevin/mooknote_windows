@@ -59,6 +59,7 @@ const message = useMessage()
 const dialog = useDialog()
 const router = useRouter()
 const exporting = ref<string | null>(null)
+const lanRefreshing = ref(false)
 const lanStatus = ref<LanSyncStatus>({
   enabled: false,
   running: false,
@@ -73,6 +74,44 @@ let stopLanData: (() => void) | null = null
 async function toggleLanSync(enabled: boolean): Promise<void> {
   lanStatus.value = await window.mook.lanSync.setEnabled(enabled)
   if (enabled && !lanStatus.value.running) message.error('同步服务启动失败，请检查 Windows 防火墙')
+}
+
+async function refreshLanPeers(): Promise<void> {
+  if (lanRefreshing.value || !lanStatus.value.running) return
+  lanRefreshing.value = true
+  try {
+    lanStatus.value = await window.mook.lanSync.refresh()
+    await new Promise((resolve) => setTimeout(resolve, 700))
+  } finally {
+    lanRefreshing.value = false
+  }
+}
+
+function showManualLanPeerDialog(): void {
+  const target = ref('')
+  dialog.create({
+    title: '手动添加设备',
+    content: () => h(NInput, {
+      value: target.value,
+      placeholder: '192.168.1.20 或 127.0.0.1:45876',
+      'onUpdate:value': (value: string) => { target.value = value }
+    }),
+    positiveText: '添加',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      if (!target.value.trim()) {
+        message.warning('请输入设备 IP 地址')
+        return false
+      }
+      try {
+        await window.mook.lanSync.addManual(target.value)
+        message.success('已找到设备')
+      } catch (error) {
+        message.error(`无法连接该设备：${error instanceof Error ? error.message : String(error)}`)
+        return false
+      }
+    }
+  })
 }
 
 async function pairLanPeer(peer: LanPeerInfo): Promise<void> {
@@ -1641,7 +1680,24 @@ onUnmounted(() => {
 
             <div class="lan-section-title lan-device-title">
               <span>局域网设备</span>
-              <small>{{ lanStatus.peers.length }} 台</small>
+              <NSpace align="center" :size="8">
+                <small>{{ lanStatus.peers.length }} 台</small>
+                <NButton
+                  size="tiny"
+                  :disabled="!lanStatus.running"
+                  :loading="lanRefreshing"
+                  @click="refreshLanPeers"
+                >
+                  刷新
+                </NButton>
+                <NButton
+                  size="tiny"
+                  :disabled="!lanStatus.running"
+                  @click="showManualLanPeerDialog"
+                >
+                  手动添加
+                </NButton>
+              </NSpace>
             </div>
             <div v-if="lanStatus.running && !lanStatus.peers.length" class="lan-empty">
               暂未发现其他设备，请在其他设备上打开局域网同步并保持应用运行。
