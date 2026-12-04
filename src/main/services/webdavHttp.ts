@@ -18,6 +18,16 @@ export interface WebDavConfig {
 
 const CONFIG_KEY = 'webdav_config'
 const digestChallenges = new Map<string, string>()
+const JIANGUOYUN_REQUEST_INTERVAL_MS = 3100
+let jianguoyunNextRequestAt = 0
+
+async function throttleJianguoyun(url: URL): Promise<void> {
+  if (url.hostname.toLowerCase() !== 'dav.jianguoyun.com') return
+  const now = Date.now()
+  const slot = Math.max(now, jianguoyunNextRequestAt)
+  jianguoyunNextRequestAt = slot + JIANGUOYUN_REQUEST_INTERVAL_MS
+  if (slot > now) await new Promise((resolve) => setTimeout(resolve, slot - now))
+}
 
 export function getConfig(): WebDavConfig | null {
   const raw = prefs.get<string>(CONFIG_KEY, '')
@@ -139,6 +149,7 @@ export async function fetchFinal(
 
   let resp: Response
   try {
+    await throttleJianguoyun(url)
     resp = await fetch(url.toString(), {
       method,
       headers,

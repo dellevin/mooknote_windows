@@ -186,14 +186,12 @@ export function imageInventory(): Record<string, number> {
   return result
 }
 
-/**
- * 构建单 zip 备份到临时文件，返回 { zipPath, imageCount }。
- * zip 结构：data.json（DEFLATE）+ images/<相对路径>（STORE），与 Flutter 完全一致。
- */
-export function buildBackupZip(peerImages?: Record<string, number>): {
-  zipPath: string
-  imageCount: number
-} {
+interface BackupContent {
+  dataBytes: Buffer
+  imagePaths: string[]
+}
+
+function collectBackupContent(peerImages?: Record<string, number>): BackupContent {
   const rows = collectRows()
   const imagePaths = [...collectImagePaths(rows)].filter((imagePath) => {
     if (!peerImages) return true
@@ -203,7 +201,6 @@ export function buildBackupZip(peerImages?: Record<string, number>): {
       return false
     }
   })
-
   const data = {
     version: 2,
     exportTime: new Date().toISOString(),
@@ -223,9 +220,20 @@ export function buildBackupZip(peerImages?: Record<string, number>): {
       : [],
     data: rows,
   }
+  return { dataBytes: Buffer.from(JSON.stringify(data), 'utf-8'), imagePaths }
+}
 
+/**
+ * 构建单 zip 备份到临时文件，返回 { zipPath, imageCount }。
+ * zip 结构：data.json（DEFLATE）+ images/<相对路径>（STORE），与 Flutter 完全一致。
+ */
+export function buildBackupZip(peerImages?: Record<string, number>): {
+  zipPath: string
+  imageCount: number
+} {
+  const { dataBytes, imagePaths } = collectBackupContent(peerImages)
   const zip = new AdmZip()
-  zip.addFile('data.json', Buffer.from(JSON.stringify(data), 'utf-8'))
+  zip.addFile('data.json', dataBytes)
 
   let imageCount = 0
   for (const abs of imagePaths) {
@@ -247,6 +255,96 @@ export function buildBackupZip(peerImages?: Record<string, number>): {
   )
   zip.writeZip(zipPath)
   return { zipPath, imageCount }
+}
+
+export const DEFAULT_BACKUP_SHARD_BYTES = 32 * 1024 * 1024
+
+export interface BackupShardSet {
+  dirPath: string
+  imageCount: number
+  shardNames: string[]
+  totalBytes: number
+}
+
+/** 构建 WebDAV 分片备份：data.zip + images_NNN.zip，每个文件不超过 maxShardBytes。 */
+export function buildBackupShards(
+  maxShardBytes = DEFAULT_BACKUP_SHARD_BYTES,
+): BackupShardSet {
+  const { dataBytes, imagePaths } = collectBackupContent()
+  const dirPath = path.join(
+    os.tmpdir(),
+    `mooknote_backup_shards_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+  )
+  fs.mkdirSync(dirPath, { recursive: true })
+
+  try {
+    const shardNames = ['data.zip']
+    const dataZip = new AdmZip()
+    dataZip.addFile('data.json', dataBytes)
+    dataZip.writeZip(path.join(dirPath, 'data.zip'))
+    const dataZipBytes = fs.statSync(path.join(dirPath, 'data.zip')).size
+    if (dataZipBytes > maxShardBytes) {
+      throw new Error(`数据分片大小 ${dataZipBytes} 字节超过 ${maxShardBytes} 字节上限`)
+    }
+
+    let imageCount = 0
+    let shardIndex = 1
+    let shardZip = new AdmZip()
+    let shardEntries = 0
+    let estimatedBytes = 22 // ZIP end-of-central-directory
+
+    const flushImageShard = (): void => {
+      if (!shardEntries) return
+      const name = `images_${String(shardIndex).padStart(3, '0')}.zip`
+      const shardPath = path.join(dirPath, name)
+      shardZip.writeZip(shardPath)
+      const actualBytes = fs.statSync(shardPath).size
+      if (actualBytes > maxShardBytes) {
+        throw new Error(`图片分片 ${name} 超过 ${maxShardBytes} 字节上限`)
+      }
+      shardNames.push(name)
+      shardIndex++
+      shardZip = new AdmZip()
+      shardEntries = 0
+      estimatedBytes = 22
+    }
+
+    for (const abs of imagePaths) {
+      if (!fs.existsSync(abs)) continue
+      let rel: string
+      let buf: Buffer
+      try {
+        rel = toRelativeImagePath(abs)
+        buf = fs.readFileSync(abs)
+      } catch {
+        // 单张读取失败与单 zip 备份保持一致：跳过，不阻断其余图片。
+        continue
+      }
+
+      const entryName = `images/${rel}`
+      // STORE 条目的本地头、中央目录和 UTF-8 文件名开销；额外预留 512 字节。
+      const entryBytes = buf.length + 76 + Buffer.byteLength(entryName, 'utf-8') * 2 + 512
+      if (entryBytes + 22 > maxShardBytes) {
+        throw new Error(`图片 ${rel} 大于单分片上限，无法上传`)
+      }
+      if (shardEntries && estimatedBytes + entryBytes > maxShardBytes) flushImageShard()
+      const entry = shardZip.addFile(entryName, buf)
+      entry.header.method = 0
+      shardEntries++
+      estimatedBytes += entryBytes
+      imageCount++
+    }
+    flushImageShard()
+
+    const totalBytes = shardNames.reduce(
+      (sum, name) => sum + fs.statSync(path.join(dirPath, name)).size,
+      0,
+    )
+    return { dirPath, imageCount, shardNames, totalBytes }
+  } catch (e) {
+    fs.rmSync(dirPath, { recursive: true, force: true })
+    throw e
+  }
 }
 
 function tableColumns(table: string): Set<string> {

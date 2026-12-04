@@ -50,14 +50,20 @@ export class IncRemote {
     return `${this.base}/delta/${name}`
   }
 
-  /** 防缓存：反代/CDN 可能缓存 GET/HEAD/PROPFIND 导致读到旧数据 */
+  /** 防缓存：反代/CDN 可能缓存 GET/HEAD/PROPFIND 导致读到旧数据。坚果云不接受文件 URL 查询参数。 */
   private noCache(url: string): string {
+    if (new URL(url).hostname.toLowerCase() === 'dav.jianguoyun.com') return url
     return `${url}?_ts=${Date.now()}`
   }
 
   /** 404 → null（允许建首个基线）；其他失败抛异常，避免把网络故障误判为无基线而覆盖云端 */
   async getManifest(): Promise<Manifest | null> {
-    const r = await sendAuthed(this.cfg, 'GET', this.noCache(this.manifestUrl))
+    const requestUrl = this.noCache(this.manifestUrl)
+    let r = await sendAuthed(this.cfg, 'GET', requestUrl)
+    if (requestUrl !== this.manifestUrl && r.status !== 200 && r.status !== 404) {
+      // 其他 WebDAV 服务也可能拒绝查询参数，去掉防缓存参数重试。
+      r = await sendAuthed(this.cfg, 'GET', this.manifestUrl)
+    }
     if (r.status === 404) return null
     if (r.status !== 200) throw new Error(`manifest 获取失败: HTTP ${r.status}`)
     try {

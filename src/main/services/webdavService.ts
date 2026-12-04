@@ -3,7 +3,12 @@ import path from 'node:path'
 import os from 'node:os'
 import { Readable } from 'node:stream'
 import { prefs } from '../prefs'
-import { buildBackupZip, restoreFromShardDir, restoreFromZip, type RestoreResult } from './backupService'
+import {
+  buildBackupShards,
+  restoreFromShardDir,
+  restoreFromZip,
+  type RestoreResult
+} from './backupService'
 import { mapConcurrent } from './sync/concurrency'
 import {
   TIMEOUT_MS,
@@ -16,7 +21,7 @@ import {
 } from './webdavHttp'
 
 // 与 Flutter WebDAVService 行为对齐：
-// - 单 zip 上传，文件名 mooknote_backup_<毫秒时间戳>.zip，保留最新 5 个
+// - 分片目录上传（data.zip + images_NNN.zip + manifest.json），保留最新 5 个
 // - Basic → 401 → Digest(MD5 qop=auth) 重试；手动处理重定向
 // - PUT 后 HEAD 大小校验，坚果云 0 字节重试，Range GET 兜底，代理全拦时信任 PUT
 const LAST_SYNC_KEY = 'webdav_last_sync'
@@ -121,56 +126,100 @@ export interface SyncOutcome {
 
 let syncing = false
 
+async function uploadLocalFile(
+  cfg: WebDavConfig,
+  target: string,
+  filePath: string,
+  onChunk: (bytes: number) => void
+): Promise<void> {
+  const size = fs.statSync(filePath).size
+  const nodeStream = fs.createReadStream(filePath, { highWaterMark: 256 * 1024 })
+  nodeStream.on('data', (chunk) => onChunk(chunk.length))
+  const body = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>
+  const r = await sendAuthed(cfg, 'PUT', target, {
+    headers: { 'Content-Type': 'application/zip', 'Content-Length': String(size) },
+    body,
+    streamBody: true,
+    timeout: Math.max(TIMEOUT_MS, 60000 + Math.floor(size / 65536))
+  })
+  if (![200, 201, 204].includes(r.status)) throw new Error(`HTTP ${r.status}`)
+  if (!(await verifyRemoteSize(cfg, target, size))) {
+    throw new Error('远程文件大小不一致（可能是空间不足或代理假成功）')
+  }
+}
+
 export async function uploadBackup(onProgress?: ProgressCb): Promise<SyncOutcome> {
   const cfg = getConfig()
   if (!cfg) return { success: false, message: '未配置 WebDAV' }
   if (syncing) return { success: false, message: '同步正在进行中，请稍后再试' }
   syncing = true
 
-  let zipPath = ''
+  let localDir = ''
+  let remoteDir = ''
+  let completed = false
   try {
-    const built = buildBackupZip()
-    zipPath = built.zipPath
-    const total = fs.statSync(zipPath).size
-    const name = `${BACKUP_PREFIX}${Date.now()}.zip`
-    const target = `${dirUrl(cfg)}/${name}`
+    const built = buildBackupShards()
+    localDir = built.dirPath
+    const name = `${BACKUP_PREFIX}${Date.now()}`
+    remoteDir = `${dirUrl(cfg)}/${name}`
 
-    // 上传大流前先探测认证；Digest 服务端可直接让 PUT 首包携带正确凭据，
-    // 避免流已消费后再因 401 重传整个备份。
-    await sendAuthed(cfg, 'HEAD', target)
-
-    // 流式 PUT：边读边发并上报已发送字节，大备份也能显示上传进度
-    const nodeStream = fs.createReadStream(zipPath, { highWaterMark: 256 * 1024 })
-    let sent = 0
-    nodeStream.on('data', (chunk) => {
-      sent += chunk.length
-      onProgress?.(sent, total)
-    })
-    const body = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>
-
-    const r = await sendAuthed(cfg, 'PUT', target, {
-      headers: { 'Content-Type': 'application/zip', 'Content-Length': String(total) },
-      body,
-      streamBody: true,
-      timeout: Math.max(TIMEOUT_MS, 60000 + Math.floor(total / 65536))
-    })
-    if (![200, 201, 204].includes(r.status)) {
-      return { success: false, message: `上传备份文件失败：HTTP ${r.status}` }
+    const mk = await sendAuthed(cfg, 'MKCOL', remoteDir)
+    if (![200, 201, 204].includes(mk.status)) {
+      throw new Error(`创建远程备份目录失败：HTTP ${mk.status}`)
     }
-    onProgress?.(total, total, 'transfer')
-    onProgress?.(total, total, 'verify')
-    const ok = await verifyRemoteSize(cfg, target, total)
-    if (!ok) return { success: false, message: '上传校验失败：远程文件大小不一致（可能是空间不足或代理假成功）' }
 
-    // 旧备份清理是锦上添花（枚举 + 多次 DELETE，坚果云很慢），放到后台执行，
-    // 不再阻塞“上传成功”返回；失败也不影响本次备份。
+    const manifest = Buffer.from(
+      JSON.stringify({
+        version: 1,
+        createdAt: new Date().toISOString(),
+        imageCount: built.imageCount,
+        totalBytes: built.totalBytes,
+        shards: built.shardNames
+      }),
+      'utf-8'
+    )
+    const total = built.totalBytes + manifest.length
+    let sent = 0
+
+    for (const shard of built.shardNames) {
+      await uploadLocalFile(cfg, `${remoteDir}/${shard}`, path.join(localDir, shard), (bytes) => {
+        sent += bytes
+        onProgress?.(sent, total, 'transfer')
+      })
+    }
+
+    // manifest 最后上传：只有清单存在时，这个目录才是完整、可恢复的备份。
+    const manifestResult = await sendAuthed(cfg, 'PUT', `${remoteDir}/manifest.json`, {
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': String(manifest.length)
+      },
+      body: manifest
+    })
+    if (![200, 201, 204].includes(manifestResult.status)) {
+      throw new Error(`上传备份清单失败：HTTP ${manifestResult.status}`)
+    }
+    if (!(await verifyRemoteSize(cfg, `${remoteDir}/manifest.json`, manifest.length))) {
+      throw new Error('上传备份清单校验失败')
+    }
+    sent += manifest.length
+    onProgress?.(sent, total, 'verify')
+
+    completed = true
     void cleanupOldBackups(cfg).catch(() => undefined)
     prefs.set(LAST_SYNC_KEY, new Date().toISOString())
     return { success: true, message: '同步完成', imageCount: built.imageCount }
   } catch (e) {
+    if (remoteDir && !completed) {
+      try {
+        await deleteRemote(cfg, remoteDir)
+      } catch {
+        // 清理失败不覆盖原始上传错误。
+      }
+    }
     return { success: false, message: `上传失败：${String(e)}` }
   } finally {
-    if (zipPath) fs.rmSync(zipPath, { force: true })
+    if (localDir) fs.rmSync(localDir, { recursive: true, force: true })
     syncing = false
   }
 }
